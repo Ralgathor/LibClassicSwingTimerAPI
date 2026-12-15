@@ -435,9 +435,18 @@ timer" - parked as a probable beta bug until the beta ends. Do not
 capture-chase it here; note it with `/stl note` if it shows up.
 
 Char: hunter with Multi-Shot, Aimed Shot (any rank - all six exist on
-Forever: 19434, 20900-20904; Multi-Shot is single-rank 2643), Rapid Fire
-(3045) and Disengage (781), a ranged weapon and a melee weapon. Use a
-dummy or a slow-hitting mob you can stand in melee with.
+Forever: 19434, 20900-20904; Multi-Shot is single-rank 2643), Sniper
+Shot if trained (talent, 4 s cast: 1310687 / 1310785 / 1310786), Rapid Fire
+(3045) and Disengage (781), a ranged weapon and a slow melee weapon
+(3.5 s or slower widens the step 1-2 windows). Use a dummy or a
+slow-hitting mob you can stand in melee with.
+
+Steps 1-2 need two targets: the shots cannot be cast inside the melee dead
+zone, but the melee swing timer is the player's, not the target's. Melee
+target A, and cast the shots at target B (a second dummy or mob, outside
+the dead zone and in line of sight) without retargeting: `/focus` B once,
+then cast through `/cast [@focus] Multi-Shot` / `/cast [@focus] Aimed Shot`
+macros. Turn Forever's melee/ranged auto-switching OFF for steps 1-5.
 
 Rig: SwingTestLog armed (CAST/CASTSTART, SWING and ATKSPEED lines, plus the
 library's START/UPDATE/STOP/CLIPPED). The tool does not log FAILED_QUIET or
@@ -451,10 +460,14 @@ or run /chatlog):
 
 Mark every step with `/stl note b8-<n> <what you did>`.
 
-1. Multi-Shot and Aimed Shot in melee (verifies c747275). Melee the dummy
-   (no Auto Shot), cast Multi-Shot a few times mid-swing, then Aimed Shot
-   a few times. The library rule needs the cast to fire
-   UNIT_SPELLCAST_START: read the log for CASTSTART 2643 / 194xx-209xx
+1. Multi-Shot and Aimed Shot while meleeing (verifies c747275). Melee
+   target A (no Auto Shot), cast Multi-Shot at the focus B a few times
+   mid-swing, then Aimed Shot a few times (and Sniper Shot, CASTSTART
+   about 4 s before the CAST line, if trained). If a cast stops the melee
+   auto-attack (a PLAYER_LEAVE_COMBAT line at the cast), note it and
+   restart the attack right after the cast - the timing read below still
+   holds, a ready swing fires at once. The library rule needs the cast to
+   fire UNIT_SPELLCAST_START: read the log for CASTSTART 2643 / 194xx-209xx
    about 0.5 s / 2 s before the CAST line.
    - CASTSTART present, next SWING mainhand on the old cadence (gap from
      the previous anchor = weapon speed), no library STOP+START pair at
@@ -464,16 +477,19 @@ Mark every step with `/stl note b8-<n> <what you did>`.
    - No CASTSTART (hidden cast, like Auto Shot): the entry is inert; no
      change needed, record it.
    - Note the spell ID on the CAST lines - it must be one of the IDs above.
-2. Aimed Shot clip window. Start Aimed Shot just before a melee swing is
-   due (swing bar more than half drained) so the swing comes due inside
-   the 2 s cast. Read the next SWING mainhand line against the library's
-   CLIPPED line:
+2. Aimed Shot clip window. Melee target A, then start Aimed Shot at the
+   focus B just before a melee swing is due (swing bar more than half
+   drained) so the swing comes due inside the 2 s cast. Read the next
+   SWING mainhand line against the library's CLIPPED line:
    - SWING lands on its due time during the cast: the library's CLIPPED
      restart (Unit:SwingEnd, `hand ~= "ranged"` branch) is wrong for
      no-reset casts - fix candidate: skip the clip when
      preventSwingReset is set.
    - SWING lands at the cast end (or later): the clip model is right;
      record the landing offset from the CAST line.
+   - Repeat with Sniper Shot if trained: its 4 s cast always spans a
+     melee swing, so the library fires CLIPPED on every cast - the same
+     verdicts apply, and a wrong clip model shows up there on each cast.
 3. Rapid Fire mid-cycle (dynamic vs snapshot). Two passes:
    (a) Auto Shot the dummy from range, cast Rapid Fire mid-cycle;
    (b) melee the dummy, cast Rapid Fire mid-swing.
@@ -496,7 +512,7 @@ Mark every step with `/stl note b8-<n> <what you did>`.
      ranged bar keeps predicting shots - fix candidate: clear isShooting
      on SUCCEEDED 781 (Forever).
    - Also note whether melee auto-attack stops (PLAYER_LEAVE_COMBAT line).
-5. Auto Shot during a cast (wiki contradiction). Auto Shot from range and
+5. Auto Shot during a cast (Shot Mechanics vs Forever Beta Changes). Auto Shot from range and
    cast Aimed Shot repeatedly through several cycles:
    - Ranged SWING lines keep their cadence through the casts, no HP
      FAILED_QUIET 75: Forever Beta Changes is right (Auto Shot fires
@@ -505,6 +521,25 @@ Mark every step with `/stl note b8-<n> <what you did>`.
      Mechanics is right (a cast blocks the shot and starts the 0.5 s
      retry) - the FAILED_QUIET handler already models it; check its UPDATE
      matches the landing.
+6. Melee/ranged auto-switching (Forever option; the Shot Mechanics wiki
+   says it creates extra Auto Shot attempts). Enable it, Auto Shot the
+   dummy, walk into melee range, let it swap to auto-attack, then step back
+   out to range:
+   - HP STOP_AUTOREPEAT_SPELL on the swap to melee and START on the swap
+     back: the library's isShooting follows the switch - no change.
+   - No STOP_AUTOREPEAT_SPELL but HP FAILED_QUIET 75 lines while in melee:
+     the library keeps a phantom ranged bar (UPDATE ranged reason=movement
+     with no SWING ranged) - fix candidate: clear isShooting on the switch
+     signal, whatever the capture shows it to be.
+   - Any FAILED_QUIET 75 before the ranged expiry: the library ignores it
+     (no UPDATE ranged reason=movement for it at all - the FAILED_QUIET
+     guard, CHANGELOG [Unreleased]); an UPDATE there, or a STOP before the
+     next SWING ranged, means the guard failed.
+   - The first FAILED_QUIET 75 after the expiry must give an UPDATE ranged
+     reason=movement at about +0.5 s. If the log shows the shot was due
+     (the game retried) but the library ignored that first failure, its
+     expiry runs late against the game's - note the gap; the bar corrects
+     on the next retry.
 
 Verdicts: record in FOREVER_API_FINDINGS (new subsection, hunter shot
 mechanics) and update the [Unreleased] changelog entry for step 1.

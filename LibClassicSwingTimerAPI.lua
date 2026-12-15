@@ -1008,11 +1008,17 @@ function lib:UNIT_SPELLCAST_FAILED_QUIET(_, unitType, _, spell)
 		-- plus the auto shot cast time. WoW: Forever (measured on the beta): the
 		-- engine retries every ~0.5s while moving and the shot lands ~0.5s after
 		-- the last cancel, so the cast time is not added there.
-		local recastDelay = 0.5
+		local castTime = 0
 		if not isForever then
-			recastDelay = recastDelay + self.player.autoShotCastTime
+			castTime = unit.autoShotCastTime
 		end
-		self.player:Reschedule("ranged", GetTime() + recastDelay, "movement")
+		-- A failed attempt only delays a shot that is already due (its cast
+		-- window open on classic-era clients, as in the Auto Shot cast check):
+		-- one failing while the weapon is still cooling down is ignored.
+		local now = GetTime()
+		if unit.rangedExpirationTime and now > unit.rangedExpirationTime - castTime then
+			unit:Reschedule("ranged", now + 0.5 + castTime, "movement")
+		end
 	end
 end
 
@@ -1226,7 +1232,8 @@ if isClassic or isForever then
 	-- WoW: Forever turns these into cast-time shots flagged "Do Not Reset
 	-- Combat Timers" (Wowhead Forever data, 2026-10-14): completing the cast
 	-- must not reset the melee swing. Rank IDs checked on Wowhead Forever
-	-- 2026-10-14. Unverified in game: the UNIT_SPELLCAST_START behavior.
+	-- 2026-10-14 (Sniper Shot 2026-11-10). Unverified in game: the
+	-- UNIT_SPELLCAST_START behavior.
 	if isForever then
 		noreset_swing_spells[2643] = true -- Multi-Shot (0.5 s cast; single rank on Forever)
 		noreset_swing_spells[19434] = true -- Aimed Shot (rank 1, 2 s cast)
@@ -1235,6 +1242,9 @@ if isClassic or isForever then
 		noreset_swing_spells[20902] = true -- Aimed Shot (rank 4)
 		noreset_swing_spells[20903] = true -- Aimed Shot (rank 5)
 		noreset_swing_spells[20904] = true -- Aimed Shot (rank 6)
+		noreset_swing_spells[1310687] = true -- Sniper Shot (rank 1, 4 s cast; Forever-only talent)
+		noreset_swing_spells[1310785] = true -- Sniper Shot (rank 2)
+		noreset_swing_spells[1310786] = true -- Sniper Shot (rank 3)
 	end
 
 	prevent_reset_swing_auras = {}
