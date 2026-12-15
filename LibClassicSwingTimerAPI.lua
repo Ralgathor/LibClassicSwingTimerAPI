@@ -681,9 +681,11 @@ function lib:PLAYER_SWING(_, swingDuration, swingType)
 	unit:SwingStart(hand, now, "swing")
 	-- A hunter's melee swing restarts the ranged swing on WoW: Forever; a
 	-- ranged attack does not restart melee (forever-hunter wiki, Shot
-	-- Mechanics, Melee Weaving and Known Forever Bugs, 2026-10-31). Hunters
-	-- only: the wiki does not cover other classes. Unverified in game:
-	-- docs/M1_SESSION_SCRIPT.md B8 step 7; remove if Blizzard fixes it.
+	-- Mechanics, Melee Weaving and Known Forever Bugs, 2026-10-31).
+	-- Capture-verified 2026-12-15 (B8 step 7, 9 cycles): the next shot lands
+	-- at the last melee swing + ranged speed (within 5 ms), for main-hand,
+	-- off-hand and Raptor Strike swings. Hunters only: the wiki does not
+	-- cover other classes. Remove if Blizzard fixes it.
 	if hand ~= "ranged" and unit.class == "HUNTER" then
 		unit:SwingStart("ranged", now, "reset")
 	end
@@ -1021,15 +1023,15 @@ function lib:UNIT_SPELLCAST_FAILED_QUIET(_, unitType, _, spell)
 		if not isForever then
 			castTime = unit.autoShotCastTime
 		end
-		-- A failed attempt delays the shot only when its 0.5s retry ends after
-		-- the shot would otherwise land (forever-hunter wiki, Shot Mechanics:
-		-- delay = max(0, retry end - auto ready)). One failing early in the
-		-- weapon cooldown is ignored; one failing within 0.5s of the shot
-		-- pushes it to the end of the retry. Unverified in game for failures
-		-- before the expiry: docs/M1_SESSION_SCRIPT.md B8 step 6.
-		local retryEnd = GetTime() + 0.5 + castTime
-		if unit.rangedExpirationTime and retryEnd > unit.rangedExpirationTime then
-			unit:Reschedule("ranged", retryEnd, "movement")
+		-- A failed attempt only delays a shot that is already due (its cast
+		-- window open on classic-era clients, as in the Auto Shot cast check):
+		-- one failing while the weapon is still cooling down is ignored.
+		-- WoW: Forever capture (B8 step 6b, 2026-12-15): failures 0.19-0.22s
+		-- before the expiry never delayed the shot, so the wiki's
+		-- max(0, retry end - auto ready) rule does not apply there.
+		local now = GetTime()
+		if unit.rangedExpirationTime and now > unit.rangedExpirationTime - castTime then
+			unit:Reschedule("ranged", now + 0.5 + castTime, "movement")
 		end
 	end
 end
@@ -1159,11 +1161,10 @@ if isClassic or isForever then
 	-- engine applies those from the next swing only.
 	if isForever then
 		dynamic_haste_spells[5171] = 1.2 -- Slice and Dice (rank 1, +20%)
-		-- Rapid Fire: the one exception to the capture-verified rule above.
-		-- Dynamic behavior and the factor are NOT captured yet (Wowhead
-		-- Forever lists 41%, the forever-hunter wiki 40%): verify with
-		-- docs/M1_SESSION_SCRIPT.md B8 step 3, and remove both entries if the
-		-- engine only hastes the next swing.
+		-- Rapid Fire (B8 step 3, 2026-12-15): the in-flight melee swing is
+		-- rescaled, factor exactly 1.40 (the forever-hunter wiki's 40%, not
+		-- Wowhead's 41%). The ranged rescale is not settled yet: the one
+		-- sample landed between the dynamic and snapshot models.
 		dynamic_haste_spells[3045] = 1.4 -- Rapid Fire (melee hands)
 		dynamic_ranged_haste_spells[3045] = 1.4 -- Rapid Fire (ranged)
 	end
@@ -1244,8 +1245,10 @@ if isClassic or isForever then
 	-- WoW: Forever turns these into cast-time shots flagged "Do Not Reset
 	-- Combat Timers" (Wowhead Forever data, 2026-10-14): completing the cast
 	-- must not reset the melee swing. Rank IDs checked on Wowhead Forever
-	-- 2026-10-14 (Sniper Shot 2026-11-10). Unverified in game: the
-	-- UNIT_SPELLCAST_START behavior.
+	-- 2026-10-14 (Sniper Shot 2026-11-10). Capture 2026-12-15 (B8 step 1):
+	-- Aimed Shot fires UNIT_SPELLCAST_START and does not reset melee;
+	-- Multi-Shot fires no UNIT_SPELLCAST_START (hidden cast), so its entry is
+	-- inert but harmless. Sniper Shot not captured yet.
 	if isForever then
 		noreset_swing_spells[2643] = true -- Multi-Shot (0.5 s cast; single rank on Forever)
 		noreset_swing_spells[19434] = true -- Aimed Shot (rank 1, 2 s cast)

@@ -439,6 +439,14 @@ timer" as current Forever behavior. The library now models that reset
 attempt delays the shot to the end of its 0.5 s retry when that is past
 the expiry); steps 6 and 7 verify both.
 
+Captured 2026-12-15 (verdicts: FOREVER_API_FINDINGS section 8.13): steps
+1, 3 (melee), 5, 6 and 7a/7b are done. Step 6b failed and the retry rule
+was reverted; step 7 confirmed the melee reset. Still to run: step 2 (redo),
+step 3a (ranged, Rapid Fire alone), step 4 (Disengage is rank 14273 on
+this character, not 781), step 7c, and Sniper Shot in step 1. Turn
+`/chatlog` on before the redo: Forever writes no chat log otherwise, and
+the HP probe lines are lost.
+
 Char: hunter with Multi-Shot, Aimed Shot (any rank - all six exist on
 Forever: 19434, 20900-20904; Multi-Shot is single-rank 2643), Sniper
 Shot if trained (talent, 4 s cast: 1310687 / 1310785 / 1310786), Rapid Fire
@@ -548,6 +556,8 @@ Mark every step with `/stl note b8-<n> <what you did>`.
        does not delay the shot on Forever - restore the guard to
        `now > rangedExpirationTime - castTime` (Forever only, or both
        flavors if Classic Era shows the same).
+       (Result 2026-12-15: this branch - the guard is restored on both
+       flavors; a Classic Era capture may reopen it there.)
    - To provoke the case without the auto-switch: spam `/cast !Auto Shot`
      during the last half second of the ranged bar (the wiki's repeated
      activation case). Also count whether every 0.5 s retry fires its own
