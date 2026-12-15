@@ -677,7 +677,16 @@ function lib:PLAYER_SWING(_, swingDuration, swingType)
 	else
 		unit.rangedSpeed = swingDuration
 	end
-	unit:SwingStart(hand, GetTime(), "swing")
+	local now = GetTime()
+	unit:SwingStart(hand, now, "swing")
+	-- A hunter's melee swing restarts the ranged swing on WoW: Forever; a
+	-- ranged attack does not restart melee (forever-hunter wiki, Shot
+	-- Mechanics, Melee Weaving and Known Forever Bugs, 2026-10-31). Hunters
+	-- only: the wiki does not cover other classes. Unverified in game:
+	-- docs/M1_SESSION_SCRIPT.md B8 step 7; remove if Blizzard fixes it.
+	if hand ~= "ranged" and unit.class == "HUNTER" then
+		unit:SwingStart("ranged", now, "reset")
+	end
 end
 
 --[[	WoW: Forever parry signal (registered on Forever only). CLEU is refused on
@@ -1012,12 +1021,15 @@ function lib:UNIT_SPELLCAST_FAILED_QUIET(_, unitType, _, spell)
 		if not isForever then
 			castTime = unit.autoShotCastTime
 		end
-		-- A failed attempt only delays a shot that is already due (its cast
-		-- window open on classic-era clients, as in the Auto Shot cast check):
-		-- one failing while the weapon is still cooling down is ignored.
-		local now = GetTime()
-		if unit.rangedExpirationTime and now > unit.rangedExpirationTime - castTime then
-			unit:Reschedule("ranged", now + 0.5 + castTime, "movement")
+		-- A failed attempt delays the shot only when its 0.5s retry ends after
+		-- the shot would otherwise land (forever-hunter wiki, Shot Mechanics:
+		-- delay = max(0, retry end - auto ready)). One failing early in the
+		-- weapon cooldown is ignored; one failing within 0.5s of the shot
+		-- pushes it to the end of the retry. Unverified in game for failures
+		-- before the expiry: docs/M1_SESSION_SCRIPT.md B8 step 6.
+		local retryEnd = GetTime() + 0.5 + castTime
+		if unit.rangedExpirationTime and retryEnd > unit.rangedExpirationTime then
+			unit:Reschedule("ranged", retryEnd, "movement")
 		end
 	end
 end

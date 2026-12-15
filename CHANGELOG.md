@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-* Hunters (Classic Era, WoW: Forever): a failed Auto Shot attempt no longer makes the ranged bar end early. Pressing Auto Shot again while it cannot fire, Forever's melee/ranged auto-switching, or queuing Raptor Strike could cut the bar short while the weapon was still cooling down. Now a failed attempt only delays a shot that is already due (`UNIT_SWING_TIMER_UPDATE` with reason `"movement"`); earlier ones are ignored. Moving while shooting behaves as before. Not yet tested in game.
+* Hunters (Classic Era, WoW: Forever): a failed Auto Shot attempt no longer makes the ranged bar end early. Pressing Auto Shot again while it cannot fire, Forever's melee/ranged auto-switching, or queuing Raptor Strike could cut the bar short while the weapon was still cooling down. Now a failed attempt delays the shot only when its 0.5 s retry ends after the shot would otherwise land, and then to the end of that retry (`UNIT_SWING_TIMER_UPDATE` with reason `"movement"`), the rule the forever-hunter wiki gives (Shot Mechanics: delay = max(0, retry end - Auto Shot ready)); earlier failures are ignored. Moving while shooting behaves as before. Not yet tested in game.
+* Hunters (WoW: Forever): a melee swing now restarts the ranged swing (`UNIT_SWING_TIMER_START` ranged with reason `"reset"`), so the ranged bar no longer shows ready too early after a melee weave. The forever-hunter wiki lists this as current Forever behavior (Shot Mechanics, Melee Weaving, Known Forever Bugs, 2026-10-31); ranged attacks still do not touch the melee swing. Hunters only. Not yet tested in game (docs/M1_SESSION_SCRIPT.md B8 step 7).
 * Hunters (WoW: Forever): casting Sniper Shot no longer resets the melee swing, the same as Aimed Shot and Multi-Shot. Not yet tested in game.
 
 ## [2.3.0] - 2026-10-14

@@ -430,9 +430,14 @@ and Wowhead Forever spell data, cross-checked against the library on
 2026-10-14. Commit c747275 shipped the no-reset entries step 1 verifies;
 steps 2-5 are capture-only (no code until a verdict).
 
-Out of scope on purpose: the wiki's "melee attacks reset the ranged swing
-timer" - parked as a probable beta bug until the beta ends. Do not
-capture-chase it here; note it with `/stl note` if it shows up.
+Wiki re-review (2026-12-15, pages rewritten 2026-10-25..31): Shot
+Mechanics, Ability Mechanics and the patch notes now all say Auto Shot
+fires during Aimed Shot, Multi-Shot and Sniper Shot (step 5 is mostly
+settled), and they still list "a melee swing resets the ranged swing
+timer" as current Forever behavior. The library now models that reset
+(hunters, PLAYER_SWING melee anchor) and the wiki's retry rule (a failed
+attempt delays the shot to the end of its 0.5 s retry when that is past
+the expiry); steps 6 and 7 verify both.
 
 Char: hunter with Multi-Shot, Aimed Shot (any rank - all six exist on
 Forever: 19434, 20900-20904; Multi-Shot is single-rank 2643), Sniper
@@ -512,8 +517,8 @@ Mark every step with `/stl note b8-<n> <what you did>`.
      ranged bar keeps predicting shots - fix candidate: clear isShooting
      on SUCCEEDED 781 (Forever).
    - Also note whether melee auto-attack stops (PLAYER_LEAVE_COMBAT line).
-5. Auto Shot during a cast (Shot Mechanics vs Forever Beta Changes). Auto Shot from range and
-   cast Aimed Shot repeatedly through several cycles:
+5. Auto Shot during a cast (the wiki now says it fires; confirm). Auto
+   Shot from range and cast Aimed Shot repeatedly through several cycles:
    - Ranged SWING lines keep their cadence through the casts, no HP
      FAILED_QUIET 75: Forever Beta Changes is right (Auto Shot fires
      during casts) - the library's no-ranged-pause rule stands.
@@ -531,18 +536,39 @@ Mark every step with `/stl note b8-<n> <what you did>`.
      the library keeps a phantom ranged bar (UPDATE ranged reason=movement
      with no SWING ranged) - fix candidate: clear isShooting on the switch
      signal, whatever the capture shows it to be.
-   - Any FAILED_QUIET 75 before the ranged expiry: the library ignores it
-     (no UPDATE ranged reason=movement for it at all - the FAILED_QUIET
-     guard, CHANGELOG [Unreleased]); an UPDATE there, or a STOP before the
-     next SWING ranged, means the guard failed.
-   - The first FAILED_QUIET 75 after the expiry must give an UPDATE ranged
-     reason=movement at about +0.5 s. If the log shows the shot was due
-     (the game retried) but the library ignored that first failure, its
-     expiry runs late against the game's - note the gap; the bar corrects
-     on the next retry.
+   - FAILED_QUIET 75 more than 0.5 s before the ranged expiry: the
+     library ignores it (no UPDATE ranged reason=movement); an UPDATE
+     there, or a STOP before the next SWING ranged, means the guard failed.
+   - FAILED_QUIET 75 less than 0.5 s before the expiry, or after it: the
+     library gives an UPDATE ranged reason=movement at FAILED_QUIET +0.5 s.
+     Read the next SWING ranged against it:
+     - SWING lands at about FAILED_QUIET +0.5 s (later than the old
+       expiry): the wiki's retry rule holds on Forever - no change.
+     - SWING lands on the old expiry: a failure before the weapon is ready
+       does not delay the shot on Forever - restore the guard to
+       `now > rangedExpirationTime - castTime` (Forever only, or both
+       flavors if Classic Era shows the same).
+   - To provoke the case without the auto-switch: spam `/cast !Auto Shot`
+     during the last half second of the ranged bar (the wiki's repeated
+     activation case). Also count whether every 0.5 s retry fires its own
+     FAILED_QUIET 75 (a chain) or only the first attempt does.
+7. Melee swing resets the ranged swing (Forever; wiki Known Bugs). Auto
+   Shot the dummy, wait until the ranged bar is over half drained, step
+   into melee range and let one melee swing land (auto-switch OFF; start
+   melee by hand), then step out and restart Auto Shot:
+   - Next SWING ranged at about melee SWING + ranged speed: the reset is
+     live - the library's START ranged reason=reset at the melee swing
+     stands; check its expiry matches the SWING ranged line.
+   - Next SWING ranged on the old ranged cadence (as soon as Auto Shot is
+     back): Blizzard fixed it - remove the `unit.class == "HUNTER"` reset
+     in lib:PLAYER_SWING.
+   - Repeat once with Raptor Strike as the melee hit (it anchors through
+     PLAYER_SWING too), and note whether a Disengage or Wing Clip without
+     a white swing resets ranged (the library assumes not).
 
 Verdicts: record in FOREVER_API_FINDINGS (new subsection, hunter shot
-mechanics) and update the [Unreleased] changelog entry for step 1.
+mechanics) and update the [Unreleased] changelog entries for steps 1, 6
+and 7.
 
 ## Part C - addon beta checklist (SPEC section 7, items not yet covered in effect testing)
 
