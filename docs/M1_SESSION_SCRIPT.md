@@ -627,6 +627,13 @@ them apart until the release bump.
 Verdicts: FOREVER_API_FINDINGS 8.13 (B9 results), and drop "Not yet
 tested in game" from the matching [Unreleased] changelog entries.
 
+Result (2026-12-16, 13:52 session): step 1 passed. Steps 2-4 showed the
+split model and the ranged fade rule were wrong and the melee fade was
+missing; the library now speeds up only the Auto Shot cast at the cast,
+leaves the shot in flight alone at the fade (except one fired after the
+buff's true end), and slows melee back down. That code needs one more `rf`
+and `rfm` pass (`/stl b9 rf`).
+
 ## Part C - addon beta checklist (SPEC section 7, items not yet covered in effect testing)
 
 1. Hunter: ranged bar per Auto Shot; strafe mid-shot reschedules once
