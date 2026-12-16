@@ -1384,7 +1384,33 @@ cached ranged speed (the last ranged `PLAYER_SWING` payload, as
 phase (2.435 s used, the gun swung at 2.155 s); and it starts a ranged bar on
 every melee swing even when Auto Shot is off.
 
-Redo list (about 10 minutes, a dummy, no Black Sludge, `/chatlog` on): step 2
+Redo results (2026-12-16, guided `/stl b8` plan, SwingTestLog only):
+
+- Step 2 settled: Aimed Shot does not clip melee (16 swings across 9 casts
+  on time; the library fired CLIPPED 17-50 ms early). Fixed: `Unit:SwingEnd`
+  skips the clip on Forever while `preventSwingReset` is set.
+- Step 3a, two passes, Rapid Fire alone mid-cycle (gun 2.478 s, factor
+  1.40): Rapid Fire at 3884.245 / 4197.218 with 1.013 / 1.060 s left; the
+  shot landed at 3885.133 / 4198.137, between full rescale (3884.969 /
+  4197.975) and none (3885.258 / 4198.278). Both fit "remaining = w +
+  (r - w) / 1.4" with w = 0.57 s raw, 0.45 s after the usual ~0.03 s
+  landing lag: the Auto Shot cast is not rescaled. Implemented with
+  `FOREVER_AUTO_SHOT_WINDOW = 0.5`. The fade (ATKSPEED 15.3-15.4 s after the
+  cast) slows the in-flight shot back: fade 4212.557 with 1.636 s left, shot
+  landed at 4214.903 against 4214.847 for remaining x 1.4 (the library's bar
+  had ended at 4214.203). Implemented in `lib:UNIT_ATTACK_SPEED`, ranged only.
+- Step 4: Disengage stops melee auto-attack (PLAYER_LEAVE_COMBAT in 3 of 4
+  casts) and the library follows it. Auto Shot is always off in melee range,
+  so there is no Auto Shot for Disengage to stop. No change.
+- Step 7c: Wing Clip fires no PLAYER_SWING, so the library does not reset
+  ranged on it; whether the game does is still unknown (the next Auto Shot
+  came 2.9 s later, past any reset).
+- Deadly Aspects: the 30% proc showed (payload 2.478 -> 1.906 s) but no aura
+  scan ran while it was up. SwingTestLog now scans on every payload speed
+  change (SPEEDCHG).
+- Sniper Shot: not trained, skipped.
+
+Previous redo list (2026-12-15, about 10 minutes, a dummy, no Black Sludge, `/chatlog` on): step 2
 (3 Aimed Shots with a swing due mid-cast, both targets in front), step 4
 (Disengage rank 14273), step 7c (`/stopattack`, then Wing Clip), step 3a (2
 passes, Rapid Fire cast alone, not macroed with Blood Fury or Bestial Wrath).
