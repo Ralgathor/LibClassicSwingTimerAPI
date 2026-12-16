@@ -1205,9 +1205,22 @@ end
 
 if isForever then
 	-- The library's own Forever swing anchor and parry source.
+	-- A weapon speed change between two payloads of the same hand means a
+	-- haste aura came or went (a proc such as Deadly Aspects): scan the
+	-- auras at once so its spell ID lands in the log without a manual
+	-- /stl scan while it is up.
+	local lastDuration = {}
 	function handlers.PLAYER_SWING(swingDuration, swingType)
 		log("SWING", SWING_TYPES[swingType] or str(swingType), "duration=" .. num(swingDuration))
 		QueueSample()
+		if plain(swingDuration) and type(swingDuration) == "number" then
+			local previous = lastDuration[swingType]
+			lastDuration[swingType] = swingDuration
+			if previous and math.abs(previous - swingDuration) > 0.01 then
+				log("SPEEDCHG", SWING_TYPES[swingType] or str(swingType), num(previous) .. "->" .. num(swingDuration))
+				Scan()
+			end
+		end
 	end
 
 	-- UNIT_AURA fires mid-combat on this client (findings section 4); every
@@ -1281,7 +1294,7 @@ local PLANS = {
 		{ "3a", "Rapid Fire on a shot in flight: Auto Shot from range, cast Rapid Fire alone (no macro) mid-cycle. Wait 15 s for the fade, then /stl again and repeat once." },
 		{ "4", "Disengage: Auto Shot on, step into melee with auto-attack on, cast Disengage, then touch nothing for 5 s." },
 		{ "7c", "Wing Clip alone: in melee, /stopattack, then Wing Clip 2 times, 3 s apart. Do not restart auto-attack." },
-		{ "da", "Deadly Aspects proc: Aspect of the Hawk, Auto Shot until the proc shows, then /stl scan while it is up. Keep shooting until it fades." },
+		{ "da", "Deadly Aspects proc: Aspect of the Hawk, Auto Shot until the proc shows (faster shots), keep shooting until it fades. The log scans the auras by itself when the shot speed changes." },
 	},
 }
 local plan, planName, planStep
@@ -1302,6 +1315,7 @@ local function Plan(cmd, rest)
 		if cmd == "next" then
 			if planStep >= #plan then
 				log("NOTE", planName .. "-end")
+				Scan()
 				print("|cff88ccff[STL]|r " .. planName .. " done. /reload to write the log file.")
 				plan = nil
 				return
