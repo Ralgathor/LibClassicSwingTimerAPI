@@ -913,6 +913,13 @@ function lib:UNIT_SPELLCAST_SUCCEEDED(_, unitType, _, spell)
 		unit.casting = false
 	end
 	if spell == 5384 then -- 5384=Feign Death
+		-- Feign Death restarts the ranged swing as well as melee (forever-hunter
+		-- wiki, Ability Mechanics and Shot Mechanics). reset_swing_spells above
+		-- only restarts the melee hands, so the ranged bar kept running
+		-- until the hunter stood up.
+		if isClassicOrBCCOrWrathOrCata then
+			unit:SwingStart("ranged", now, "reset")
+		end
 		if unit.feignDeathTimer then
 			unit.feignDeathTimer:Cancel()
 		end
@@ -921,6 +928,9 @@ function lib:UNIT_SPELLCAST_SUCCEEDED(_, unitType, _, spell)
 			local start, _, enabled = GetSpellCooldownCompat and GetSpellCooldownCompat(spell)
 			if enabled == 1 then -- Reset ranged swing when FD CD start
 				start = ResolveSecret(start, GetTime()) -- cooldown startTime is secret in restricted content
+				if not start or start <= 0 then -- no cooldown reported: anchor on the observation
+					start = GetTime()
+				end
 				unit:SwingStart("mainhand", start, "reset")
 				unit:SwingStart("offhand", start, "reset")
 				if isClassicOrBCCOrWrathOrCata then
@@ -931,7 +941,9 @@ function lib:UNIT_SPELLCAST_SUCCEEDED(_, unitType, _, spell)
 				end
 			else
 				ticks = ticks + 1
-				if ticks >= 100 then -- Give up after 10 s if the FD cooldown is never observed
+				-- The cooldown starts when the hunter stands up, and Feign Death
+				-- lasts up to 360 s: give up only after that if it is never seen.
+				if ticks >= 3610 then
 					unit.feignDeathTimer:Cancel()
 				end
 			end
