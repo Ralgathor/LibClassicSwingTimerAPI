@@ -1408,6 +1408,17 @@ Redo results (2026-12-16, guided `/stl b8` plan, SwingTestLog only):
 - Deadly Aspects: the 30% proc showed (payload 2.478 -> 1.906 s) but no aura
   scan ran while it was up. SwingTestLog now scans on every payload speed
   change (SPEEDCHG).
+- Deadly Aspects follow-up (13:25 session, 6 procs): the proc is applied at
+  an Auto Shot (UNIT_AURA at the shot) and hastes from the next cycle only:
+  the cycle in flight keeps its length (4928.832 -> 4931.257 = 2.425 s at
+  2.478), and the next payload already reports 1.906 s, so the library's
+  ranged bar is right while shooting. No UNIT_ATTACK_SPEED fires at the proc
+  or its fade, and the aura index scan is refused in combat ("Auras cannot
+  be accessed when secret while tainted"), so an addon cannot see the proc
+  mid-fight: the spell ID stays unknown and the stale ranged speed after a
+  melee-only phase (the melee reset reads the last payload) is a known
+  limitation with no signal to fix it. One fade landed mid-cycle and that
+  shot came 0.12 s late, consistent with a dynamic slow-down (one sample).
 - Sniper Shot: not trained, skipped.
 
 Previous redo list (2026-12-15, about 10 minutes, a dummy, no Black Sludge, `/chatlog` on): step 2
