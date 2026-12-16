@@ -1296,6 +1296,14 @@ local PLANS = {
 		{ "7c", "Wing Clip alone: in melee, /stopattack, then Wing Clip 2 times, 3 s apart. Do not restart auto-attack." },
 		{ "da", "Deadly Aspects proc: Aspect of the Hawk, Auto Shot until the proc shows (faster shots), keep shooting until it fades. The log scans the auras by itself when the shot speed changes." },
 	},
+	-- B9: re-test of the code merged in PR 59 (docs/M1_SESSION_SCRIPT.md B9).
+	-- Rapid Fire steps need it off cooldown: wait it out, or /stl next to skip.
+	b9 = {
+		{ "as", "Aimed Shot while meleeing: Auto Shot off, melee target A with auto-attack on, cast Aimed Shot at the focus B 5 times (macro /cast [@focus] Aimed Shot) so melee swings land during the casts." },
+		{ "rf", "Rapid Fire on a shot in flight: Auto Shot from range, cast Rapid Fire alone (no macro) when the bar is about half full. Keep shooting until it fades (15 s), then 3 more shots." },
+		{ "rfl", "Rapid Fire just before a shot: Auto Shot from range, cast Rapid Fire alone in the last half second before the bar fills. Keep shooting until it fades, then 3 more shots." },
+		{ "rfm", "Rapid Fire in melee: Auto Shot off, melee target A with auto-attack on, cast Rapid Fire alone mid-swing. Keep meleeing until it fades (15 s), then 3 more swings." },
+	},
 }
 local plan, planName, planStep
 
@@ -1309,7 +1317,7 @@ end
 local function Plan(cmd, rest)
 	if cmd == "next" or cmd == "back" or cmd == "again" then
 		if not plan then
-			print("|cff88ccff[STL]|r no test plan running - start one with /stl b8")
+			print("|cff88ccff[STL]|r no test plan running - start one with /stl b8 or /stl b9")
 			return
 		end
 		if cmd == "next" then
@@ -1412,6 +1420,7 @@ SlashCmdList.SWINGTESTLOG = function(msg)
 	else
 		print("|cff88ccff[STL]|r " .. (session and #session.entries or 0) .. " entries this session. Commands:")
 		print("  /stl b8 [step] - guided B8 test (then /stl next | again | back)")
+		print("  /stl b9 [step] - guided re-test of the merged hunter code (B9)")
 		print("  /stl note <text> - mark a test step   /stl state - dump swing state")
 		print("  /stl aura - probe watched auras by name   /stl scan - index-scan auras")
 		print("  /stl watch <name> - set the watched aura   /stl queue - queued-spell dump")
