@@ -110,7 +110,7 @@ Fired when an in-flight swing's end time changes: a weapon speed change, and als
 | "parry" | The unit parried: its main-hand swing comes sooner |
 | "pause" | A swing paused by `UNIT_SWING_TIMER_PAUSED` resumes |
 | "autoshot" | Classic Era: the Auto Shot cast started |
-| "movement" | Auto Shot delayed by movement |
+| "movement" | Auto Shot delayed by a failed attempt (moving, or another action blocking it) |
 | any START reason | The first off-hand swing (see `UNIT_SWING_TIMER_START`) |
 
 ### UNIT_SWING_TIMER_CLIPPED

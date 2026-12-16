@@ -430,31 +430,54 @@ and Wowhead Forever spell data, cross-checked against the library on
 2026-10-14. Commit c747275 shipped the no-reset entries step 1 verifies;
 steps 2-5 are capture-only (no code until a verdict).
 
-Out of scope on purpose: the wiki's "melee attacks reset the ranged swing
-timer" - parked as a probable beta bug until the beta ends. Do not
-capture-chase it here; note it with `/stl note` if it shows up.
+Wiki re-review (2026-12-15, pages rewritten 2026-10-25..31): Shot
+Mechanics, Ability Mechanics and the patch notes now all say Auto Shot
+fires during Aimed Shot, Multi-Shot and Sniper Shot (step 5 is mostly
+settled), and they still list "a melee swing resets the ranged swing
+timer" as current Forever behavior. The library now models that reset
+(hunters, PLAYER_SWING melee anchor) and the wiki's retry rule (a failed
+attempt delays the shot to the end of its 0.5 s retry when that is past
+the expiry); steps 6 and 7 verify both.
+
+Captured 2026-12-15 (verdicts: FOREVER_API_FINDINGS section 8.13): steps
+1, 3 (melee), 5, 6 and 7a/7b are done. Step 6b failed and the retry rule
+was reverted; step 7 confirmed the melee reset. Still to run: step 2 (redo),
+step 3a (ranged, Rapid Fire alone), step 4 (Disengage is rank 14273 on
+this character, not 781), step 7c, and Sniper Shot in step 1. Use
+the guided `/stl b8` plan for the redo (no chat log needed any more, see
+Rig below).
 
 Char: hunter with Multi-Shot, Aimed Shot (any rank - all six exist on
-Forever: 19434, 20900-20904; Multi-Shot is single-rank 2643), Rapid Fire
-(3045) and Disengage (781), a ranged weapon and a melee weapon. Use a
-dummy or a slow-hitting mob you can stand in melee with.
+Forever: 19434, 20900-20904; Multi-Shot is single-rank 2643), Sniper
+Shot if trained (talent, 4 s cast: 1310687 / 1310785 / 1310786), Rapid Fire
+(3045) and Disengage (781), a ranged weapon and a slow melee weapon
+(3.5 s or slower widens the step 1-2 windows). Use a dummy or a
+slow-hitting mob you can stand in melee with.
 
-Rig: SwingTestLog armed (CAST/CASTSTART, SWING and ATKSPEED lines, plus the
-library's START/UPDATE/STOP/CLIPPED). The tool does not log FAILED_QUIET or
-the autorepeat edges, so add this chat probe (250 chars, fits the script
-cap; GetTime clock, so it joins the log by timestamp - screenshot the chat
-or run /chatlog):
+Steps 1-2 need two targets: the shots cannot be cast inside the melee dead
+zone, but the melee swing timer is the player's, not the target's. Melee
+target A, and cast the shots at target B (a second dummy or mob, outside
+the dead zone and in line of sight) without retargeting: `/focus` B once,
+then cast through `/cast [@focus] Multi-Shot` / `/cast [@focus] Aimed Shot`
+macros. Turn Forever's melee/ranged auto-switching OFF for steps 1-5.
 
-```lua
-/run HP=HP or CreateFrame("Frame") for _,e in ipairs({"UNIT_SPELLCAST_FAILED_QUIET","START_AUTOREPEAT_SPELL","STOP_AUTOREPEAT_SPELL"}) do HP:RegisterEvent(e) end HP:SetScript("OnEvent",function(_,e,u,_,s) print(format("HP %.3f",GetTime()),e,u,s) end)
-```
+Rig: SwingTestLog only. Since 2026-12-16 it also logs the Auto Shot edges
+the old chat probe caught (`AUTOSHOT failed 75` for FAILED_QUIET,
+`AUTOSHOT on|off` for the autorepeat toggle), so no `/chatlog` and no
+`/run` probe are needed. `/stl b8` runs the remaining redo steps as a guided
+plan: it prints each step's instructions, logs the `b8-<id>` marker and an
+aura scan by itself, and `/stl next` / `/stl again` / `/stl back` move
+through it (`/stl b8 4` starts at step 4). `/reload` at the end writes the
+file. Hand-typed `/stl note` markers still work for anything off-plan.
 
-Mark every step with `/stl note b8-<n> <what you did>`.
-
-1. Multi-Shot and Aimed Shot in melee (verifies c747275). Melee the dummy
-   (no Auto Shot), cast Multi-Shot a few times mid-swing, then Aimed Shot
-   a few times. The library rule needs the cast to fire
-   UNIT_SPELLCAST_START: read the log for CASTSTART 2643 / 194xx-209xx
+1. Multi-Shot and Aimed Shot while meleeing (verifies c747275). Melee
+   target A (no Auto Shot), cast Multi-Shot at the focus B a few times
+   mid-swing, then Aimed Shot a few times (and Sniper Shot, CASTSTART
+   about 4 s before the CAST line, if trained). If a cast stops the melee
+   auto-attack (a PLAYER_LEAVE_COMBAT line at the cast), note it and
+   restart the attack right after the cast - the timing read below still
+   holds, a ready swing fires at once. The library rule needs the cast to
+   fire UNIT_SPELLCAST_START: read the log for CASTSTART 2643 / 194xx-209xx
    about 0.5 s / 2 s before the CAST line.
    - CASTSTART present, next SWING mainhand on the old cadence (gap from
      the previous anchor = weapon speed), no library STOP+START pair at
@@ -464,16 +487,19 @@ Mark every step with `/stl note b8-<n> <what you did>`.
    - No CASTSTART (hidden cast, like Auto Shot): the entry is inert; no
      change needed, record it.
    - Note the spell ID on the CAST lines - it must be one of the IDs above.
-2. Aimed Shot clip window. Start Aimed Shot just before a melee swing is
-   due (swing bar more than half drained) so the swing comes due inside
-   the 2 s cast. Read the next SWING mainhand line against the library's
-   CLIPPED line:
+2. Aimed Shot clip window. Melee target A, then start Aimed Shot at the
+   focus B just before a melee swing is due (swing bar more than half
+   drained) so the swing comes due inside the 2 s cast. Read the next
+   SWING mainhand line against the library's CLIPPED line:
    - SWING lands on its due time during the cast: the library's CLIPPED
      restart (Unit:SwingEnd, `hand ~= "ranged"` branch) is wrong for
      no-reset casts - fix candidate: skip the clip when
      preventSwingReset is set.
    - SWING lands at the cast end (or later): the clip model is right;
      record the landing offset from the CAST line.
+   - Repeat with Sniper Shot if trained: its 4 s cast always spans a
+     melee swing, so the library fires CLIPPED on every cast - the same
+     verdicts apply, and a wrong clip model shows up there on each cast.
 3. Rapid Fire mid-cycle (dynamic vs snapshot). Two passes:
    (a) Auto Shot the dummy from range, cast Rapid Fire mid-cycle;
    (b) melee the dummy, cast Rapid Fire mid-swing.
@@ -490,24 +516,66 @@ Mark every step with `/stl note b8-<n> <what you did>`.
      ATKSPEED fires at the cast and at the fade 15 s later.
 4. Disengage with Auto Shot on. Start Auto Shot, step into melee range,
    Disengage (781, flagged "Stops auto-attack" on Wowhead Forever):
-   - HP STOP_AUTOREPEAT_SPELL at the cast, no further SWING ranged: the
+   - AUTOSHOT off at the cast, no further SWING ranged: the
      library's isShooting clears - no change.
-   - No STOP_AUTOREPEAT_SPELL but ranged SWING lines stop: the library's
+   - No AUTOSHOT off but ranged SWING lines stop: the library's
      ranged bar keeps predicting shots - fix candidate: clear isShooting
      on SUCCEEDED 781 (Forever).
    - Also note whether melee auto-attack stops (PLAYER_LEAVE_COMBAT line).
-5. Auto Shot during a cast (wiki contradiction). Auto Shot from range and
-   cast Aimed Shot repeatedly through several cycles:
+5. Auto Shot during a cast (the wiki now says it fires; confirm). Auto
+   Shot from range and cast Aimed Shot repeatedly through several cycles:
    - Ranged SWING lines keep their cadence through the casts, no HP
      FAILED_QUIET 75: Forever Beta Changes is right (Auto Shot fires
      during casts) - the library's no-ranged-pause rule stands.
-   - HP FAILED_QUIET 75 lines during the cast, ranged SWING delayed: Shot
+   - AUTOSHOT failed 75 lines during the cast, ranged SWING delayed: Shot
      Mechanics is right (a cast blocks the shot and starts the 0.5 s
      retry) - the FAILED_QUIET handler already models it; check its UPDATE
      matches the landing.
+6. Melee/ranged auto-switching (Forever option; the Shot Mechanics wiki
+   says it creates extra Auto Shot attempts). Enable it, Auto Shot the
+   dummy, walk into melee range, let it swap to auto-attack, then step back
+   out to range:
+   - AUTOSHOT off on the swap to melee and AUTOSHOT on on the swap
+     back: the library's isShooting follows the switch - no change.
+   - No AUTOSHOT off but AUTOSHOT failed 75 lines while in melee:
+     the library keeps a phantom ranged bar (UPDATE ranged reason=movement
+     with no SWING ranged) - fix candidate: clear isShooting on the switch
+     signal, whatever the capture shows it to be.
+   - FAILED_QUIET 75 more than 0.5 s before the ranged expiry: the
+     library ignores it (no UPDATE ranged reason=movement); an UPDATE
+     there, or a STOP before the next SWING ranged, means the guard failed.
+   - FAILED_QUIET 75 less than 0.5 s before the expiry, or after it: the
+     library gives an UPDATE ranged reason=movement at FAILED_QUIET +0.5 s.
+     Read the next SWING ranged against it:
+     - SWING lands at about FAILED_QUIET +0.5 s (later than the old
+       expiry): the wiki's retry rule holds on Forever - no change.
+     - SWING lands on the old expiry: a failure before the weapon is ready
+       does not delay the shot on Forever - restore the guard to
+       `now > rangedExpirationTime - castTime` (Forever only, or both
+       flavors if Classic Era shows the same).
+       (Result 2026-12-15: this branch - the guard is restored on both
+       flavors; a Classic Era capture may reopen it there.)
+   - To provoke the case without the auto-switch: spam `/cast !Auto Shot`
+     during the last half second of the ranged bar (the wiki's repeated
+     activation case). Also count whether every 0.5 s retry fires its own
+     FAILED_QUIET 75 (a chain) or only the first attempt does.
+7. Melee swing resets the ranged swing (Forever; wiki Known Bugs). Auto
+   Shot the dummy, wait until the ranged bar is over half drained, step
+   into melee range and let one melee swing land (auto-switch OFF; start
+   melee by hand), then step out and restart Auto Shot:
+   - Next SWING ranged at about melee SWING + ranged speed: the reset is
+     live - the library's START ranged reason=reset at the melee swing
+     stands; check its expiry matches the SWING ranged line.
+   - Next SWING ranged on the old ranged cadence (as soon as Auto Shot is
+     back): Blizzard fixed it - remove the `unit.class == "HUNTER"` reset
+     in lib:PLAYER_SWING.
+   - Repeat once with Raptor Strike as the melee hit (it anchors through
+     PLAYER_SWING too), and note whether a Disengage or Wing Clip without
+     a white swing resets ranged (the library assumes not).
 
 Verdicts: record in FOREVER_API_FINDINGS (new subsection, hunter shot
-mechanics) and update the [Unreleased] changelog entry for step 1.
+mechanics) and update the [Unreleased] changelog entries for steps 1, 6
+and 7.
 
 ## Part C - addon beta checklist (SPEC section 7, items not yet covered in effect testing)
 

@@ -226,6 +226,7 @@ function Unit:ResetTransientState()
 	self.isAttacking = false
 	self.preventSwingReset = false
 	self.auraPreventSwingReset = false
+	self.dynamicHasteActive = nil
 
 	self.skipNextAttackSpeedUpdate = nil
 	self.skipNextAttackSpeedUpdateCount = 0
@@ -318,7 +319,10 @@ function Unit:SwingEnd(hand)
 		eventHandlers.UNIT_ATTACK_SPEED(lib, "UNIT_ATTACK_SPEED", self.GUID)
 	end
 	self.callbacks:Fire("UNIT_SWING_TIMER_STOP", self.id, hand)
-	if (self.casting or self.channeling) and self.isAttacking and hand ~= "ranged" then
+	-- WoW: Forever no-reset casts (Aimed Shot) do not clip melee: 16 swings
+	-- across 9 casts landed on time (B8 step 2, 2026-12-16).
+	if (self.casting or self.channeling) and self.isAttacking and hand ~= "ranged"
+		and not (isForever and self.preventSwingReset) then
 		-- Retail clips only the main-hand swing; classic-era clients clip both hands.
 		if (isRetail and hand == "mainhand") or isClassicOrBCCOrWrathOrCata or isMists then
 			local now = GetTime()
@@ -497,6 +501,11 @@ end
 -- and docs/evidence/README.md.
 local FOREVER_PARRY_EVENT_SKEW = 0.65
 
+-- WoW: Forever Rapid Fire on a shot in flight (B8 step 3a, 2026-12-16, two
+-- passes): the last ~0.5 s before the shot, the hidden Auto Shot cast, is
+-- not sped up; only the cooldown before it is. Fitted 0.45-0.57 s.
+local FOREVER_AUTO_SHOT_WINDOW = 0.5
+
 function lib:ApplyParryHaste(unit)
 	if not unit then
 		return
@@ -539,7 +548,8 @@ end
 	UNIT_ATTACK_SPEED rescale, expressed as remaining time divided by the
 	haste factor. Both hands (verified: SnD affects main and off hand).
 	Ranged is rescaled only when a rangedFactor is passed, from the
-	dynamic_ranged_haste_spells table (Rapid Fire - unverified in game).
+	dynamic_ranged_haste_spells table (Rapid Fire): the cooldown part is
+	rescaled, the last FOREVER_AUTO_SHOT_WINDOW before the shot is not.
 	Young-swing guard: a cast landing at a swing boundary arrives after the
 	PLAYER_SWING anchor has already re-anchored with the hasted payload (the
 	engine applies the aura before the anchor fires - observed in the 2026-09-30
@@ -561,7 +571,9 @@ function lib:ApplyDynamicHaste(unit, factor, rangedFactor)
 	if rangedFactor and unit.rangedSpeed > 0 and unit.rangedExpirationTime and unit.rangedExpirationTime > now
 		and unit.lastRangedSwing and now - unit.lastRangedSwing > 0.05 then
 		unit.rangedSpeed = unit.rangedSpeed / rangedFactor
-		unit:Reschedule("ranged", now + (unit.rangedExpirationTime - now) / rangedFactor, "haste")
+		local remaining = unit.rangedExpirationTime - now
+		local window = math.min(remaining, FOREVER_AUTO_SHOT_WINDOW)
+		unit:Reschedule("ranged", now + window + (remaining - window) / rangedFactor, "haste")
 	end
 end
 
@@ -677,7 +689,18 @@ function lib:PLAYER_SWING(_, swingDuration, swingType)
 	else
 		unit.rangedSpeed = swingDuration
 	end
-	unit:SwingStart(hand, GetTime(), "swing")
+	local now = GetTime()
+	unit:SwingStart(hand, now, "swing")
+	-- A hunter's melee swing restarts the ranged swing on WoW: Forever; a
+	-- ranged attack does not restart melee (forever-hunter wiki, Shot
+	-- Mechanics, Melee Weaving and Known Forever Bugs, 2026-10-31).
+	-- Capture-verified 2026-12-15 (B8 step 7, 9 cycles): the next shot lands
+	-- at the last melee swing + ranged speed (within 5 ms), for main-hand,
+	-- off-hand and Raptor Strike swings. Hunters only: the wiki does not
+	-- cover other classes. Remove if Blizzard fixes it.
+	if hand ~= "ranged" and unit.class == "HUNTER" then
+		unit:SwingStart("ranged", now, "reset")
+	end
 end
 
 --[[	WoW: Forever parry signal (registered on Forever only). CLEU is refused on
@@ -698,6 +721,24 @@ function lib:UNIT_ATTACK_SPEED(_, unitGUID)
 		return
 	end
 	local now = GetTime()
+	-- WoW: Forever Rapid Fire fade (B8 step 3a, 2026-12-16): the game slows
+	-- the in-flight shot back down when the aura fades (landed 0.05 s from
+	-- remaining x 1.4). UNIT_ATTACK_SPEED fires at the cast and at the fade
+	-- (~15.4 s later) with secret speeds, so the event itself is the signal;
+	-- the 14 s guard skips the one at the cast, and past 20 s the aura is long
+	-- gone (an early removal fires before 14 s), so a later speed event only
+	-- clears the state instead of slowing an unrelated shot. Ranged only: the
+	-- melee hands at the fade are not captured yet and re-anchor on their
+	-- next swing.
+	local ranged_factor = isForever and unit.dynamicHasteActive and dynamic_ranged_haste_spells[unit.dynamicHasteActive]
+	local hasteAge = ranged_factor and unit.dynamicHasteStart and now - unit.dynamicHasteStart
+	if hasteAge and hasteAge > 14 then
+		unit.dynamicHasteActive = nil
+		if hasteAge < 20 and unit.rangedSpeed > 0 and unit.rangedExpirationTime and unit.rangedExpirationTime > now then
+			unit.rangedSpeed = unit.rangedSpeed * ranged_factor
+			unit:Reschedule("ranged", now + (unit.rangedExpirationTime - now) * ranged_factor, "haste")
+		end
+	end
 	if
 		unit.skipNextAttackSpeedUpdate
 		and (now - unit.skipNextAttackSpeedUpdate) < 0.04
@@ -831,6 +872,7 @@ function lib:UNIT_SPELLCAST_SUCCEEDED(_, unitType, _, spell)
 	if isForever and spell and dynamic_haste_spells[spell] then
 		if unit.dynamicHasteActive ~= spell then
 			unit.dynamicHasteActive = spell
+			unit.dynamicHasteStart = now
 			self:ApplyDynamicHaste(unit, dynamic_haste_spells[spell], dynamic_ranged_haste_spells[spell])
 		end
 	end
@@ -981,6 +1023,7 @@ function lib:PLAYER_DEAD()
 	unit.isAttacking = false
 	unit.preventSwingReset = false
 	unit.auraPreventSwingReset = false
+	unit.dynamicHasteActive = nil
 	if unit.feignDeathTimer then
 		unit.feignDeathTimer:Cancel()
 	end
@@ -1008,11 +1051,20 @@ function lib:UNIT_SPELLCAST_FAILED_QUIET(_, unitType, _, spell)
 		-- plus the auto shot cast time. WoW: Forever (measured on the beta): the
 		-- engine retries every ~0.5s while moving and the shot lands ~0.5s after
 		-- the last cancel, so the cast time is not added there.
-		local recastDelay = 0.5
+		local castTime = 0
 		if not isForever then
-			recastDelay = recastDelay + self.player.autoShotCastTime
+			castTime = unit.autoShotCastTime
 		end
-		self.player:Reschedule("ranged", GetTime() + recastDelay, "movement")
+		-- A failed attempt only delays a shot that is already due (its cast
+		-- window open on classic-era clients, as in the Auto Shot cast check):
+		-- one failing while the weapon is still cooling down is ignored.
+		-- WoW: Forever capture (B8 step 6b, 2026-12-15): failures 0.19-0.22s
+		-- before the expiry never delayed the shot, so the wiki's
+		-- max(0, retry end - auto ready) rule does not apply there.
+		local now = GetTime()
+		if unit.rangedExpirationTime and now > unit.rangedExpirationTime - castTime then
+			unit:Reschedule("ranged", now + 0.5 + castTime, "movement")
+		end
 	end
 end
 
@@ -1141,11 +1193,12 @@ if isClassic or isForever then
 	-- engine applies those from the next swing only.
 	if isForever then
 		dynamic_haste_spells[5171] = 1.2 -- Slice and Dice (rank 1, +20%)
-		-- Rapid Fire: the one exception to the capture-verified rule above.
-		-- Dynamic behavior and the factor are NOT captured yet (Wowhead
-		-- Forever lists 41%, the forever-hunter wiki 40%): verify with
-		-- docs/M1_SESSION_SCRIPT.md B8 step 3, and remove both entries if the
-		-- engine only hastes the next swing.
+		-- Rapid Fire (B8 step 3, 2026-12-15): the in-flight melee swing is
+		-- rescaled, factor exactly 1.40 (the forever-hunter wiki's 40%, not
+		-- Wowhead's 41%). Ranged (step 3a, 2026-12-16, two passes): the
+		-- in-flight shot is rescaled except its last ~0.5 s (the Auto Shot
+		-- cast, FOREVER_AUTO_SHOT_WINDOW), and the fade slows it back down
+		-- (lib:UNIT_ATTACK_SPEED).
 		dynamic_haste_spells[3045] = 1.4 -- Rapid Fire (melee hands)
 		dynamic_ranged_haste_spells[3045] = 1.4 -- Rapid Fire (ranged)
 	end
@@ -1226,7 +1279,10 @@ if isClassic or isForever then
 	-- WoW: Forever turns these into cast-time shots flagged "Do Not Reset
 	-- Combat Timers" (Wowhead Forever data, 2026-10-14): completing the cast
 	-- must not reset the melee swing. Rank IDs checked on Wowhead Forever
-	-- 2026-10-14. Unverified in game: the UNIT_SPELLCAST_START behavior.
+	-- 2026-10-14 (Sniper Shot 2026-11-10). Capture 2026-12-15 (B8 step 1):
+	-- Aimed Shot fires UNIT_SPELLCAST_START and does not reset melee;
+	-- Multi-Shot fires no UNIT_SPELLCAST_START (hidden cast), so its entry is
+	-- inert but harmless. Sniper Shot not captured yet.
 	if isForever then
 		noreset_swing_spells[2643] = true -- Multi-Shot (0.5 s cast; single rank on Forever)
 		noreset_swing_spells[19434] = true -- Aimed Shot (rank 1, 2 s cast)
@@ -1235,6 +1291,9 @@ if isClassic or isForever then
 		noreset_swing_spells[20902] = true -- Aimed Shot (rank 4)
 		noreset_swing_spells[20903] = true -- Aimed Shot (rank 5)
 		noreset_swing_spells[20904] = true -- Aimed Shot (rank 6)
+		noreset_swing_spells[1310687] = true -- Sniper Shot (rank 1, 4 s cast; Forever-only talent)
+		noreset_swing_spells[1310785] = true -- Sniper Shot (rank 2)
+		noreset_swing_spells[1310786] = true -- Sniper Shot (rank 3)
 	end
 
 	prevent_reset_swing_auras = {}

@@ -1139,6 +1139,23 @@ handlers.UNIT_SPELLCAST_CHANNEL_START = CastEdge("channel-start", "channel")
 handlers.UNIT_SPELLCAST_CHANNEL_UPDATE = CastEdge("channel-update", "channel")
 handlers.UNIT_SPELLCAST_CHANNEL_STOP = CastEdge("channel-stop")
 
+-- Auto Shot edges (replace the B8 chat-log probe): a failed attempt
+-- (FAILED_QUIET, the retry / movement signal) and the autorepeat toggle.
+function handlers.UNIT_SPELLCAST_FAILED_QUIET(unit, _, spellID)
+	if unit ~= "player" then
+		return
+	end
+	log("AUTOSHOT", "failed", spellID, plain(spellID) and GetSpellName(spellID) or "")
+end
+
+function handlers.START_AUTOREPEAT_SPELL()
+	log("AUTOSHOT", "on")
+end
+
+function handlers.STOP_AUTOREPEAT_SPELL()
+	log("AUTOSHOT", "off")
+end
+
 function handlers.UPDATE_SHAPESHIFT_FORM()
 	FormProbe("event")
 end
@@ -1188,9 +1205,22 @@ end
 
 if isForever then
 	-- The library's own Forever swing anchor and parry source.
+	-- A weapon speed change between two payloads of the same hand means a
+	-- haste aura came or went (a proc such as Deadly Aspects): scan the
+	-- auras at once so its spell ID lands in the log without a manual
+	-- /stl scan while it is up.
+	local lastDuration = {}
 	function handlers.PLAYER_SWING(swingDuration, swingType)
 		log("SWING", SWING_TYPES[swingType] or str(swingType), "duration=" .. num(swingDuration))
 		QueueSample()
+		if plain(swingDuration) and type(swingDuration) == "number" then
+			local previous = lastDuration[swingType]
+			lastDuration[swingType] = swingDuration
+			if previous and math.abs(previous - swingDuration) > 0.01 then
+				log("SPEEDCHG", SWING_TYPES[swingType] or str(swingType), num(previous) .. "->" .. num(swingDuration))
+				Scan()
+			end
+		end
 	end
 
 	-- UNIT_AURA fires mid-combat on this client (findings section 4); every
@@ -1253,12 +1283,69 @@ for event in pairs(handlers) do
 	end
 end
 
+-- Guided test plan: /stl b8 starts it, /stl next | back | again move
+-- through the steps. Each move logs a NOTE marker with the step id and
+-- prints the step's instructions, so no hand-typed /stl note is needed.
+-- The list is the B8 redo (docs/M1_SESSION_SCRIPT.md B8); auras are
+-- index-scanned at every step so a proc's spell ID lands in the log.
+local PLANS = {
+	b8 = {
+		{ "1s", "Sniper Shot while meleeing: melee target A, cast Sniper Shot at the focus B 3 times (macro /cast [@focus] Sniper Shot)." },
+		{ "3a", "Rapid Fire on a shot in flight: Auto Shot from range, cast Rapid Fire alone (no macro) mid-cycle. Wait 15 s for the fade, then /stl again and repeat once." },
+		{ "4", "Disengage: Auto Shot on, step into melee with auto-attack on, cast Disengage, then touch nothing for 5 s." },
+		{ "7c", "Wing Clip alone: in melee, /stopattack, then Wing Clip 2 times, 3 s apart. Do not restart auto-attack." },
+		{ "da", "Deadly Aspects proc: Aspect of the Hawk, Auto Shot until the proc shows (faster shots), keep shooting until it fades. The log scans the auras by itself when the shot speed changes." },
+	},
+}
+local plan, planName, planStep
+
+local function ShowStep(verb)
+	local step = plan[planStep]
+	log("NOTE", planName .. "-" .. step[1], verb)
+	Scan()
+	print(format("|cff88ccff[STL]|r %s step %d/%d (%s): %s", planName, planStep, #plan, step[1], step[2]))
+end
+
+local function Plan(cmd, rest)
+	if cmd == "next" or cmd == "back" or cmd == "again" then
+		if not plan then
+			print("|cff88ccff[STL]|r no test plan running - start one with /stl b8")
+			return
+		end
+		if cmd == "next" then
+			if planStep >= #plan then
+				log("NOTE", planName .. "-end")
+				Scan()
+				print("|cff88ccff[STL]|r " .. planName .. " done. /reload to write the log file.")
+				plan = nil
+				return
+			end
+			planStep = planStep + 1
+		elseif cmd == "back" then
+			planStep = math.max(1, planStep - 1)
+		end
+		ShowStep(cmd)
+		return
+	end
+	plan, planName = PLANS[cmd], cmd
+	planStep = 1
+	for i = 1, #plan do
+		if plan[i][1] == rest then
+			planStep = i
+		end
+	end
+	print("|cff88ccff[STL]|r " .. cmd .. " plan: /stl next after each step, /stl again to retry it, /stl back to go back.")
+	ShowStep("start")
+end
+
 -- Slash commands
 SLASH_SWINGTESTLOG1 = "/stl"
 SlashCmdList.SWINGTESTLOG = function(msg)
 	local cmd, rest = msg:match("^(%S*)%s*(.-)$")
 	cmd = cmd:lower()
-	if cmd == "note" or cmd == "test" then
+	if PLANS[cmd] or cmd == "next" or cmd == "back" or cmd == "again" then
+		Plan(cmd, rest)
+	elseif cmd == "note" or cmd == "test" then
 		log("NOTE", rest ~= "" and rest or "(marker)")
 		print("|cff88ccff[STL]|r noted: " .. rest)
 	elseif cmd == "state" then
@@ -1324,6 +1411,7 @@ SlashCmdList.SWINGTESTLOG = function(msg)
 		print("|cff88ccff[STL]|r log cleared")
 	else
 		print("|cff88ccff[STL]|r " .. (session and #session.entries or 0) .. " entries this session. Commands:")
+		print("  /stl b8 [step] - guided B8 test (then /stl next | again | back)")
 		print("  /stl note <text> - mark a test step   /stl state - dump swing state")
 		print("  /stl aura - probe watched auras by name   /stl scan - index-scan auras")
 		print("  /stl watch <name> - set the watched aura   /stl queue - queued-spell dump")

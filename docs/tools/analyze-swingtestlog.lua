@@ -46,7 +46,8 @@ for si, s in ipairs(db.sessions) do
 			end
 			pending[hand] = nil
 			lastStop[hand] = t
-		elseif kind == "PARRY" or kind == "DEAD" or kind == "ALIVE" or kind == "UNGHOST" or kind == "CLIPPED" or kind == "PAUSED" or kind == "ERROR" then
+		elseif kind == "PARRY" or kind == "DEAD" or kind == "ALIVE" or kind == "UNGHOST" or kind == "CLIPPED" or kind == "PAUSED" or kind == "ERROR"
+			or kind == "AUTOSHOT" or kind == "AUTOATK" then
 			print("   " .. line)
 		end
 	end

@@ -1355,6 +1355,77 @@ attributable); (2) optionally an opt-in heuristic, single-melee-target only.
 **The PLAYER_SWING player-only isolation test (open item 10), formerly
 blocked as never formally run, is RESOLVED (2026-10-04 session report):** with the listener armed and the player standing still under melee, no PLAYER_SWING fired - player-only confirmed, the correlation filter foundation holds.
 
+### 8.13 Hunter shot mechanics (B8 capture, 2026-12-15)
+
+Session: docs/M1_SESSION_SCRIPT.md B8, WoW: Forever, hunter dual-wielding
+(main hand 2.40 s, off hand 2.20 s) with a 2.80 s gun, Warchief's Blessing up
+for the whole session (every speed is read from the game's own payloads, so it
+does not bias the verdicts). A mob debuff, Black Sludge (attack time +54%),
+overlapped steps 1b and the end of 3b only; neither verdict depends on it. The
+chat log was not saved (`/chatlog` off), so the HP probe lines
+(FAILED_QUIET, autorepeat edges) are missing; the verdicts below come from the
+SwingTestLog lines.
+
+| Step | Verdict | Library action |
+|---|---|---|
+| 1. Aimed Shot / Multi-Shot while meleeing | Pass. Neither resets melee (main hand landed 2 ms off its old cadence after an Aimed Shot). Aimed Shot fires CASTSTART; Multi-Shot fires none (hidden cast). Sniper Shot not captured. | Keep the entries; Multi-Shot's is inert. |
+| 2. Aimed Shot clip window | Likely wrong, redo needed. In the one clean cast the off hand swung on time mid-cast (4685.106, due 4685.082) while the library fired CLIPPED 17 ms earlier and corrected at the swing. The second cast is void (both hands landed together, melee probably blocked by facing). | Hold: candidate is skipping CLIPPED while `preventSwingReset` is set. |
+| 3. Rapid Fire | Melee: the in-flight swing is rescaled (within 0.06 s of the library's UPDATE), factor exactly 1.40. ATKSPEED fires at the cast and at the fade 15 s later. Ranged: one sample, landed between the dynamic and snapshot models. | Keep both 3045 entries at 1.4; ranged needs 2 more passes with Rapid Fire cast alone. |
+| 4. Disengage | Not run (the trained rank is 14273, not 781). | Redo. |
+| 5. Auto Shot during a cast | Confirmed: Auto Shot fired mid-cast on schedule 4 times; no library pause. | None. |
+| 6a. Melee/ranged auto-switch | No phantom ranged bar. On the switch back the shot lands 0.20-0.37 s after the library's prediction. | None for now (autorepeat edges need the chat log). |
+| 6b. Retry rule (wiki) | Fails. Over 9 `/cast !Auto Shot` spam cycles the shot never waited the full 0.5 s retry; two landed exactly on the old expiry with failures 0.19 s and 0.22 s before it. | Reverted to the [Unreleased] guard: a failure counts only once the shot is due. |
+| 7a/7b. Melee swing resets ranged | Confirmed over 9 cycles: next shot = last melee swing + ranged speed, within 5 ms for Raptor Strike; off-hand swings reset it too. | Keep the hunter reset in `lib:PLAYER_SWING`. |
+| 7c. Wing Clip without a white swing | Not clean (a white swing landed with both casts). | Redo after `/stopattack`. |
+
+Known limitations of the melee reset, left for a decision: the reset reads the
+cached ranged speed (the last ranged `PLAYER_SWING` payload, as
+`UnitAttackSpeed` is secret in combat), which was stale after a melee-only
+phase (2.435 s used, the gun swung at 2.155 s); and it starts a ranged bar on
+every melee swing even when Auto Shot is off.
+
+Redo results (2026-12-16, guided `/stl b8` plan, SwingTestLog only):
+
+- Step 2 settled: Aimed Shot does not clip melee (16 swings across 9 casts
+  on time; the library fired CLIPPED 17-50 ms early). Fixed: `Unit:SwingEnd`
+  skips the clip on Forever while `preventSwingReset` is set.
+- Step 3a, two passes, Rapid Fire alone mid-cycle (gun 2.478 s, factor
+  1.40): Rapid Fire at 3884.245 / 4197.218 with 1.013 / 1.060 s left; the
+  shot landed at 3885.133 / 4198.137, between full rescale (3884.969 /
+  4197.975) and none (3885.258 / 4198.278). Both fit "remaining = w +
+  (r - w) / 1.4" with w = 0.57 s raw, 0.45 s after the usual ~0.03 s
+  landing lag: the Auto Shot cast is not rescaled. Implemented with
+  `FOREVER_AUTO_SHOT_WINDOW = 0.5`. The fade (ATKSPEED 15.3-15.4 s after the
+  cast) slows the in-flight shot back: fade 4212.557 with 1.636 s left, shot
+  landed at 4214.903 against 4214.847 for remaining x 1.4 (the library's bar
+  had ended at 4214.203). Implemented in `lib:UNIT_ATTACK_SPEED`, ranged only.
+- Step 4: Disengage stops melee auto-attack (PLAYER_LEAVE_COMBAT in 3 of 4
+  casts) and the library follows it. Auto Shot is always off in melee range,
+  so there is no Auto Shot for Disengage to stop. No change.
+- Step 7c: Wing Clip fires no PLAYER_SWING, so the library does not reset
+  ranged on it; whether the game does is still unknown (the next Auto Shot
+  came 2.9 s later, past any reset).
+- Deadly Aspects: the 30% proc showed (payload 2.478 -> 1.906 s) but no aura
+  scan ran while it was up. SwingTestLog now scans on every payload speed
+  change (SPEEDCHG).
+- Deadly Aspects follow-up (13:25 session, 6 procs): the proc is applied at
+  an Auto Shot (UNIT_AURA at the shot) and hastes from the next cycle only:
+  the cycle in flight keeps its length (4928.832 -> 4931.257 = 2.425 s at
+  2.478), and the next payload already reports 1.906 s, so the library's
+  ranged bar is right while shooting. No UNIT_ATTACK_SPEED fires at the proc
+  or its fade, and the aura index scan is refused in combat ("Auras cannot
+  be accessed when secret while tainted"), so an addon cannot see the proc
+  mid-fight: the spell ID stays unknown and the stale ranged speed after a
+  melee-only phase (the melee reset reads the last payload) is a known
+  limitation with no signal to fix it. One fade landed mid-cycle and that
+  shot came 0.12 s late, consistent with a dynamic slow-down (one sample).
+- Sniper Shot: not trained, skipped.
+
+Previous redo list (2026-12-15, about 10 minutes, a dummy, no Black Sludge, `/chatlog` on): step 2
+(3 Aimed Shots with a swing due mid-cast, both targets in front), step 4
+(Disengage rank 14273), step 7c (`/stopattack`, then Wing Clip), step 3a (2
+passes, Rapid Fire cast alone, not macroed with Blood Fury or Bestial Wrath).
+
 ## 9. Open items / to verify before or during implementation
 
 1. ~~Open-world combat: re-run the `AS`/`RD`/`CD secret` probes mid-fight outside any
