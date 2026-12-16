@@ -921,6 +921,9 @@ function lib:UNIT_SPELLCAST_SUCCEEDED(_, unitType, _, spell)
 			local start, _, enabled = GetSpellCooldownCompat and GetSpellCooldownCompat(spell)
 			if enabled == 1 then -- Reset ranged swing when FD CD start
 				start = ResolveSecret(start, GetTime()) -- cooldown startTime is secret in restricted content
+				if not start or start <= 0 then -- no cooldown reported: anchor on the observation
+					start = GetTime()
+				end
 				unit:SwingStart("mainhand", start, "reset")
 				unit:SwingStart("offhand", start, "reset")
 				if isClassicOrBCCOrWrathOrCata then
@@ -930,8 +933,11 @@ function lib:UNIT_SPELLCAST_SUCCEEDED(_, unitType, _, spell)
 					unit.feignDeathTimer:Cancel()
 				end
 			else
+				-- The FD cooldown stays suspended while the hunter feigns and
+				-- only starts on standing up, so the watch must outlast the
+				-- whole feign (6 min max); a 10 s cap missed every longer one.
 				ticks = ticks + 1
-				if ticks >= 100 then -- Give up after 10 s if the FD cooldown is never observed
+				if ticks >= 3700 then -- Give up after the 6 min FD duration (+10 s) if the cooldown is never observed
 					unit.feignDeathTimer:Cancel()
 				end
 			end

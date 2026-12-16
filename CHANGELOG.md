@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+* Hunters (Classic Era, WoW: Forever): Feign Death held for more than 10 s now restarts the swing timers when the hunter stands up. The Feign Death cooldown only starts on standing up, and the watcher waiting for it gave up after 10 s (a cap added in the 2.2.0 code review), so any longer feign left the melee and ranged bars on their old schedule. The watcher now lasts the full 6 min Feign Death duration and still stops on death or a zone change. A cooldown start the client does not report falls back to the current time. Not yet tested in game.
+
 ## [2.3.1] - 2026-12-16
 
 Hunter fixes, mostly for WoW: Forever, built from the forever-hunter wiki review and the in-game B8 and B9 captures (docs/M1_SESSION_SCRIPT.md, verdicts in docs/FOREVER_API_FINDINGS.md section 8.13).
