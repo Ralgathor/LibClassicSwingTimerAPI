@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 * Hunters (Classic Era, BCC, Wrath, Cata, WoW: Forever): Feign Death now restarts the ranged swing when it is cast (`UNIT_SWING_TIMER_START` ranged with reason `"reset"`), like the melee swing already did. Before, the ranged bar kept running until the hunter stood up. The forever-hunter wiki says Feign Death resets both the ranged and melee swing timers. Not yet tested in game.
-* Hunters: staying in Feign Death for more than 10 seconds no longer skips the swing restart when the hunter stands up. The library waited only 10 seconds for the Feign Death cooldown to start (it starts when the hunter stands up), and Feign Death can last up to 6 minutes. Not yet tested in game.
+* Hunters: staying in Feign Death for more than 10 seconds no longer skips the swing restart when the hunter stands up. The library waited only 10 seconds for the Feign Death cooldown to start (it starts when the hunter stands up), and Feign Death can last up to 6 minutes. A cooldown start the client does not report now falls back to the current time. Not yet tested in game.
 
 ## [2.3.1] - 2026-12-16
 
