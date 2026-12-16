@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.2] - 2026-12-16
+
+Hunter Feign Death fixes, for every flavor with hunters (from the forever-hunter wiki review).
+
+Known unverified in this release: both Feign Death fixes are not yet tested in game.
+
 ### Fixed
 
 * Hunters (Classic Era, BCC, Wrath, Cata, WoW: Forever): Feign Death now restarts the ranged swing when it is cast (`UNIT_SWING_TIMER_START` ranged with reason `"reset"`), like the melee swing already did. Before, the ranged bar kept running until the hunter stood up. The forever-hunter wiki says Feign Death resets both the ranged and melee swing timers. Not yet tested in game.
