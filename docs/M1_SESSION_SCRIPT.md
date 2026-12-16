@@ -441,11 +441,11 @@ the expiry); steps 6 and 7 verify both.
 
 Captured 2026-12-15 (verdicts: FOREVER_API_FINDINGS section 8.13): steps
 1, 3 (melee), 5, 6 and 7a/7b are done. Step 6b failed and the retry rule
-was reverted; step 7 confirmed the melee reset. Still to run: step 2 (redo),
-step 3a (ranged, Rapid Fire alone), step 4 (Disengage is rank 14273 on
-this character, not 781), step 7c, and Sniper Shot in step 1. Use
-the guided `/stl b8` plan for the redo (no chat log needed any more, see
-Rig below).
+was reverted; step 7 confirmed the melee reset. The 2026-12-16 redo
+(guided `/stl b8` plan) settled step 2, step 3a, step 4 (Disengage is rank
+14273 on this character, not 781) and step 7c, and captured Deadly
+Aspects. Only Sniper Shot in step 1 is left (not trained on this
+character). The code written from the redo is re-tested in B9.
 
 Char: hunter with Multi-Shot, Aimed Shot (any rank - all six exist on
 Forever: 19434, 20900-20904; Multi-Shot is single-rank 2643), Sniper
@@ -576,6 +576,63 @@ file. Hand-typed `/stl note` markers still work for anything off-plan.
 Verdicts: record in FOREVER_API_FINDINGS (new subsection, hunter shot
 mechanics) and update the [Unreleased] changelog entries for steps 1, 6
 and 7.
+
+### B9. Re-test of the merged hunter code (PR 59, 2026-12-16)
+
+The B8 redo captured the game's behaviour; the code built from it (Aimed
+Shot clip skip, Rapid Fire split and fade) was written afterwards and has
+not run in a capture yet. Same char, targets and focus macro as B8,
+melee/ranged auto-switching OFF. Rig: SwingTestLog, `/stl b9` runs the
+steps as a guided plan (`/stl next`, `/stl again`, `/stl back`), `/reload`
+at the end writes the file. Rapid Fire steps need it off cooldown: wait
+it out, or `/stl next` to skip a step.
+
+Before starting: `/reload` once so both library copies (standalone and
+4everSwingTimer) load the merged code. Both still say MINOR 39, the same
+number 2.3.0 shipped with, so if any other addon embeds a 2.3.0 copy the
+merged code may not be the one running; the SESSION line cannot tell
+them apart until the release bump.
+
+1. `as` - Aimed Shot while meleeing (clip skip). Auto Shot off, melee A,
+   cast Aimed Shot at the focus B 5 times so swings come due mid-cast.
+   - Pass: no CLIPPED line, no `START mainhand reason=clip`; each SWING
+     mainhand lands on the old cadence and the library's START at that
+     anchor is `reason=swing`.
+   - Fail: CLIPPED (or a reason=clip START) during an Aimed Shot cast -
+     the skip did not apply; note the CASTSTART id.
+2. `rf` - Rapid Fire on a shot in flight, mid-bar (split model). Auto
+   Shot from range, Rapid Fire alone when the bar is about half full,
+   keep shooting through the fade.
+   - At the cast: `UPDATE ranged reason=haste` whose left= equals
+     0.5 + (old left - 0.5) / 1.4. The next SWING ranged should land
+     within ~0.05 s of that expiry.
+   - At the fade (ATKSPEED line ~15.4 s after the cast): `UPDATE ranged
+     reason=haste` with left = old left x 1.4; the next SWING ranged
+     should land within ~0.05 s of it. Fail: the shot lands more than
+     0.1 s off either prediction, or no UPDATE at the fade.
+3. `rfl` - Rapid Fire in the last half second before a shot (window
+   clamp). The shot in flight must not move: either no UPDATE ranged at
+   the cast, or one whose expiry equals the old one. The next shot is
+   hasted (SWING ranged duration about speed / 1.4). Fade: as step 2.
+4. `rfm` - Rapid Fire in melee (melee fade, never captured). Auto Shot
+   off, melee A, Rapid Fire mid-swing, keep meleeing through the fade.
+   - At the cast: `UPDATE mainhand reason=haste` (remaining / 1.4), next
+     SWING mainhand within ~0.06 s of it (B8 step 3 melee result).
+   - At the fade: the library does not touch melee. Record when the
+     SWING mainhand straddling the fade lands compared with the library's
+     expiry: on time means the game leaves the in-flight swing alone (no
+     change); late by remaining x 0.4 means the game slows it back down
+     like ranged, and the ranged fade rule should cover melee too.
+
+Verdicts: FOREVER_API_FINDINGS 8.13 (B9 results), and drop "Not yet
+tested in game" from the matching [Unreleased] changelog entries.
+
+Result (2026-12-16, 13:52 session): step 1 passed. Steps 2-4 showed the
+split model and the ranged fade rule were wrong and the melee fade was
+missing; the library now speeds up only the Auto Shot cast at the cast,
+leaves the shot in flight alone at the fade (except one fired after the
+buff's true end), and slows melee back down. That code needs one more `rf`
+and `rfm` pass (`/stl b9 rf`).
 
 ## Part C - addon beta checklist (SPEC section 7, items not yet covered in effect testing)
 

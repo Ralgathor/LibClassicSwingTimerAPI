@@ -501,10 +501,14 @@ end
 -- and docs/evidence/README.md.
 local FOREVER_PARRY_EVENT_SKEW = 0.65
 
--- WoW: Forever Rapid Fire on a shot in flight (B8 step 3a, 2026-12-16, two
--- passes): the last ~0.5 s before the shot, the hidden Auto Shot cast, is
--- not sped up; only the cooldown before it is. Fitted 0.45-0.57 s.
+-- WoW: Forever Rapid Fire on a shot in flight (B8 step 3a and B9, 2026-12-16,
+-- three passes): the cooldown in flight keeps its length; only the last 0.5 s
+-- before the shot, the hidden Auto Shot cast, is sped up, unless it has
+-- already started. Every pass landed old expiry - 0.143 s (= 0.5 - 0.5 / 1.4)
+-- within 0.02 s, for 1.0-1.3 s left.
 local FOREVER_AUTO_SHOT_WINDOW = 0.5
+-- Rapid Fire lasts 15 s; its fade UNIT_ATTACK_SPEED arrives 0.06-0.4 s later.
+local FOREVER_RAPID_FIRE_DURATION = 15
 
 function lib:ApplyParryHaste(unit)
 	if not unit then
@@ -548,8 +552,9 @@ end
 	UNIT_ATTACK_SPEED rescale, expressed as remaining time divided by the
 	haste factor. Both hands (verified: SnD affects main and off hand).
 	Ranged is rescaled only when a rangedFactor is passed, from the
-	dynamic_ranged_haste_spells table (Rapid Fire): the cooldown part is
-	rescaled, the last FOREVER_AUTO_SHOT_WINDOW before the shot is not.
+	dynamic_ranged_haste_spells table (Rapid Fire): only the Auto Shot cast
+	(the last FOREVER_AUTO_SHOT_WINDOW before the shot) is sped up, and only
+	if it has not started yet; the cooldown in flight keeps its length.
 	Young-swing guard: a cast landing at a swing boundary arrives after the
 	PLAYER_SWING anchor has already re-anchored with the hasted payload (the
 	engine applies the aura before the anchor fires - observed in the 2026-09-30
@@ -571,9 +576,10 @@ function lib:ApplyDynamicHaste(unit, factor, rangedFactor)
 	if rangedFactor and unit.rangedSpeed > 0 and unit.rangedExpirationTime and unit.rangedExpirationTime > now
 		and unit.lastRangedSwing and now - unit.lastRangedSwing > 0.05 then
 		unit.rangedSpeed = unit.rangedSpeed / rangedFactor
-		local remaining = unit.rangedExpirationTime - now
-		local window = math.min(remaining, FOREVER_AUTO_SHOT_WINDOW)
-		unit:Reschedule("ranged", now + window + (remaining - window) / rangedFactor, "haste")
+		if unit.rangedExpirationTime - now > FOREVER_AUTO_SHOT_WINDOW then
+			local saved = FOREVER_AUTO_SHOT_WINDOW - FOREVER_AUTO_SHOT_WINDOW / rangedFactor
+			unit:Reschedule("ranged", unit.rangedExpirationTime - saved, "haste")
+		end
 	end
 end
 
@@ -721,22 +727,42 @@ function lib:UNIT_ATTACK_SPEED(_, unitGUID)
 		return
 	end
 	local now = GetTime()
-	-- WoW: Forever Rapid Fire fade (B8 step 3a, 2026-12-16): the game slows
-	-- the in-flight shot back down when the aura fades (landed 0.05 s from
-	-- remaining x 1.4). UNIT_ATTACK_SPEED fires at the cast and at the fade
-	-- (~15.4 s later) with secret speeds, so the event itself is the signal;
-	-- the 14 s guard skips the one at the cast, and past 20 s the aura is long
-	-- gone (an early removal fires before 14 s), so a later speed event only
-	-- clears the state instead of slowing an unrelated shot. Ranged only: the
-	-- melee hands at the fade are not captured yet and re-anchor on their
-	-- next swing.
-	local ranged_factor = isForever and unit.dynamicHasteActive and dynamic_ranged_haste_spells[unit.dynamicHasteActive]
+	-- WoW: Forever Rapid Fire fade (B9, 2026-12-16). UNIT_ATTACK_SPEED fires
+	-- at the cast and 0.06-0.4 s after the aura's true end (cast + 15 s) with
+	-- secret speeds, so the event itself is the signal; the 14 s guard skips
+	-- the one at the cast, and past 20 s the aura is long gone (an early
+	-- removal fires before 14 s), so a later speed event only clears the state.
+	-- Melee is slowed back down from the true end (both hands landed within
+	-- 0.02 s of end + remaining x 1.4; one sample). Ranged is not: a shot in
+	-- flight keeps its time (two samples), but a shot fired between the true
+	-- end and the event runs at full speed while its payload still reports
+	-- the hasted one (B8 fade: landed 2.480 s later at 2.478), so that one is
+	-- re-timed from its start.
+	local spell = isForever and unit.dynamicHasteActive
+	local ranged_factor = spell and dynamic_ranged_haste_spells[spell]
 	local hasteAge = ranged_factor and unit.dynamicHasteStart and now - unit.dynamicHasteStart
 	if hasteAge and hasteAge > 14 then
 		unit.dynamicHasteActive = nil
-		if hasteAge < 20 and unit.rangedSpeed > 0 and unit.rangedExpirationTime and unit.rangedExpirationTime > now then
-			unit.rangedSpeed = unit.rangedSpeed * ranged_factor
-			unit:Reschedule("ranged", now + (unit.rangedExpirationTime - now) * ranged_factor, "haste")
+		if hasteAge < 20 then
+			local auraEnd = math.min(now, unit.dynamicHasteStart + FOREVER_RAPID_FIRE_DURATION)
+			local factor = dynamic_haste_spells[spell]
+			if factor and unit.mainSpeed > 0 and unit.mainExpirationTime and unit.mainExpirationTime > now then
+				local from = math.max(auraEnd, unit.lastMainSwing or auraEnd)
+				unit.mainSpeed = unit.mainSpeed * factor
+				unit:Reschedule("mainhand", from + (unit.mainExpirationTime - from) * factor, "haste")
+			end
+			if factor and unit.offSpeed > 0 and unit.offExpirationTime and unit.offExpirationTime > now then
+				local from = math.max(auraEnd, unit.lastOffSwing or auraEnd)
+				unit.offSpeed = unit.offSpeed * factor
+				unit:Reschedule("offhand", from + (unit.offExpirationTime - from) * factor, "haste")
+			end
+			if unit.rangedSpeed > 0 then
+				unit.rangedSpeed = unit.rangedSpeed * ranged_factor
+				if unit.lastRangedSwing and unit.lastRangedSwing >= auraEnd
+					and unit.rangedExpirationTime and unit.rangedExpirationTime > now then
+					unit:Reschedule("ranged", unit.lastRangedSwing + unit.rangedSpeed, "haste")
+				end
+			end
 		end
 	end
 	if
@@ -1195,10 +1221,10 @@ if isClassic or isForever then
 		dynamic_haste_spells[5171] = 1.2 -- Slice and Dice (rank 1, +20%)
 		-- Rapid Fire (B8 step 3, 2026-12-15): the in-flight melee swing is
 		-- rescaled, factor exactly 1.40 (the forever-hunter wiki's 40%, not
-		-- Wowhead's 41%). Ranged (step 3a, 2026-12-16, two passes): the
-		-- in-flight shot is rescaled except its last ~0.5 s (the Auto Shot
-		-- cast, FOREVER_AUTO_SHOT_WINDOW), and the fade slows it back down
-		-- (lib:UNIT_ATTACK_SPEED).
+		-- Wowhead's 41%), and slowed back at the fade (B9). Ranged (B8 step
+		-- 3a and B9, 2026-12-16): only the Auto Shot cast of the shot in
+		-- flight is sped up (FOREVER_AUTO_SHOT_WINDOW), and the fade leaves
+		-- the shot in flight alone (lib:UNIT_ATTACK_SPEED).
 		dynamic_haste_spells[3045] = 1.4 -- Rapid Fire (melee hands)
 		dynamic_ranged_haste_spells[3045] = 1.4 -- Rapid Fire (ranged)
 	end
