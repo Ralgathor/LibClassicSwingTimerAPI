@@ -443,9 +443,9 @@ Captured 2026-12-15 (verdicts: FOREVER_API_FINDINGS section 8.13): steps
 1, 3 (melee), 5, 6 and 7a/7b are done. Step 6b failed and the retry rule
 was reverted; step 7 confirmed the melee reset. Still to run: step 2 (redo),
 step 3a (ranged, Rapid Fire alone), step 4 (Disengage is rank 14273 on
-this character, not 781), step 7c, and Sniper Shot in step 1. Turn
-`/chatlog` on before the redo: Forever writes no chat log otherwise, and
-the HP probe lines are lost.
+this character, not 781), step 7c, and Sniper Shot in step 1. Use
+the guided `/stl b8` plan for the redo (no chat log needed any more, see
+Rig below).
 
 Char: hunter with Multi-Shot, Aimed Shot (any rank - all six exist on
 Forever: 19434, 20900-20904; Multi-Shot is single-rank 2643), Sniper
@@ -461,17 +461,14 @@ the dead zone and in line of sight) without retargeting: `/focus` B once,
 then cast through `/cast [@focus] Multi-Shot` / `/cast [@focus] Aimed Shot`
 macros. Turn Forever's melee/ranged auto-switching OFF for steps 1-5.
 
-Rig: SwingTestLog armed (CAST/CASTSTART, SWING and ATKSPEED lines, plus the
-library's START/UPDATE/STOP/CLIPPED). The tool does not log FAILED_QUIET or
-the autorepeat edges, so add this chat probe (250 chars, fits the script
-cap; GetTime clock, so it joins the log by timestamp - screenshot the chat
-or run /chatlog):
-
-```lua
-/run HP=HP or CreateFrame("Frame") for _,e in ipairs({"UNIT_SPELLCAST_FAILED_QUIET","START_AUTOREPEAT_SPELL","STOP_AUTOREPEAT_SPELL"}) do HP:RegisterEvent(e) end HP:SetScript("OnEvent",function(_,e,u,_,s) print(format("HP %.3f",GetTime()),e,u,s) end)
-```
-
-Mark every step with `/stl note b8-<n> <what you did>`.
+Rig: SwingTestLog only. Since 2026-12-16 it also logs the Auto Shot edges
+the old chat probe caught (`AUTOSHOT failed 75` for FAILED_QUIET,
+`AUTOSHOT on|off` for the autorepeat toggle), so no `/chatlog` and no
+`/run` probe are needed. `/stl b8` runs the remaining redo steps as a guided
+plan: it prints each step's instructions, logs the `b8-<id>` marker and an
+aura scan by itself, and `/stl next` / `/stl again` / `/stl back` move
+through it (`/stl b8 4` starts at step 4). `/reload` at the end writes the
+file. Hand-typed `/stl note` markers still work for anything off-plan.
 
 1. Multi-Shot and Aimed Shot while meleeing (verifies c747275). Melee
    target A (no Auto Shot), cast Multi-Shot at the focus B a few times
@@ -519,9 +516,9 @@ Mark every step with `/stl note b8-<n> <what you did>`.
      ATKSPEED fires at the cast and at the fade 15 s later.
 4. Disengage with Auto Shot on. Start Auto Shot, step into melee range,
    Disengage (781, flagged "Stops auto-attack" on Wowhead Forever):
-   - HP STOP_AUTOREPEAT_SPELL at the cast, no further SWING ranged: the
+   - AUTOSHOT off at the cast, no further SWING ranged: the
      library's isShooting clears - no change.
-   - No STOP_AUTOREPEAT_SPELL but ranged SWING lines stop: the library's
+   - No AUTOSHOT off but ranged SWING lines stop: the library's
      ranged bar keeps predicting shots - fix candidate: clear isShooting
      on SUCCEEDED 781 (Forever).
    - Also note whether melee auto-attack stops (PLAYER_LEAVE_COMBAT line).
@@ -530,7 +527,7 @@ Mark every step with `/stl note b8-<n> <what you did>`.
    - Ranged SWING lines keep their cadence through the casts, no HP
      FAILED_QUIET 75: Forever Beta Changes is right (Auto Shot fires
      during casts) - the library's no-ranged-pause rule stands.
-   - HP FAILED_QUIET 75 lines during the cast, ranged SWING delayed: Shot
+   - AUTOSHOT failed 75 lines during the cast, ranged SWING delayed: Shot
      Mechanics is right (a cast blocks the shot and starts the 0.5 s
      retry) - the FAILED_QUIET handler already models it; check its UPDATE
      matches the landing.
@@ -538,9 +535,9 @@ Mark every step with `/stl note b8-<n> <what you did>`.
    says it creates extra Auto Shot attempts). Enable it, Auto Shot the
    dummy, walk into melee range, let it swap to auto-attack, then step back
    out to range:
-   - HP STOP_AUTOREPEAT_SPELL on the swap to melee and START on the swap
+   - AUTOSHOT off on the swap to melee and AUTOSHOT on on the swap
      back: the library's isShooting follows the switch - no change.
-   - No STOP_AUTOREPEAT_SPELL but HP FAILED_QUIET 75 lines while in melee:
+   - No AUTOSHOT off but AUTOSHOT failed 75 lines while in melee:
      the library keeps a phantom ranged bar (UPDATE ranged reason=movement
      with no SWING ranged) - fix candidate: clear isShooting on the switch
      signal, whatever the capture shows it to be.
