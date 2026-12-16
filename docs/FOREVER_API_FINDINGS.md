@@ -1421,6 +1421,44 @@ Redo results (2026-12-16, guided `/stl b8` plan, SwingTestLog only):
   shot came 0.12 s late, consistent with a dynamic slow-down (one sample).
 - Sniper Shot: not trained, skipped.
 
+B9 re-test of the merged code (2026-12-16, 13:52 session, `/stl b9`, build
+71427, dual wield 2.4 / 2.2, gun 2.478):
+
+- `as` Aimed Shot clip skip: pass. 9 melee swings came due inside an Aimed
+  Shot cast (4 casts, both hands) and all landed on time (-0.08 to +0.09 s);
+  no CLIPPED and no reason=clip START in the session.
+- `rf` Rapid Fire mid-bar: cast at 6768.800 with 1.312 s left. The library's
+  split model put the shot at 6769.880; it landed at 6769.991 (+0.11 s). The
+  three mid-bar samples (B8 x2, B9 x1) all land 0.12-0.14 s before the old
+  expiry whatever the remaining time (1.013 / 1.060 / 1.312 s): old expiry -
+  0.143 (= 0.5 - 0.5 / 1.4, the Auto Shot cast sped up, the cooldown in
+  flight unchanged) fits all three within 0.02 s; the split model misses the
+  B9 one by 0.11 s. The split model is backwards.
+- `rfl` Rapid Fire 0.122 s before the shot: the shot did not move (landed
+  +0.03 s after the old expiry, the usual lag); next payload 1.770. Pass.
+- Rapid Fire fade, ranged: the library slows the shot in flight by 1.4; the
+  game did not in either B9 fade. rf: 0.070 s left, landed +0.03 s after the
+  unchanged expiry (too short to separate the models). rfl (Deadly Aspects
+  also up): 0.894 s left, landed at 7809.962, +0.07 s after the unchanged
+  expiry and 0.28 s before the library's slowed one. Re-reading the B8 fade:
+  that shot fired at 4212.423, 0.2 s after Rapid Fire's 15 s were up (cast
+  4197.218) but 0.13 s before the ATKSPEED event, and landed exactly 2.480 s
+  later (unhasted speed 2.478) even though its payload said 1.770. So the
+  fade does not slow a shot in flight; a shot fired after the true expiry
+  (cast + 15 s, before the event) simply runs at full speed while its payload
+  still reports the hasted value.
+- `rfm` Rapid Fire in melee: cast rescale matches (off hand 0.007 s, main hand
+  0.085 s early on a swing 0.1 s old). Fade (ATKSPEED at cast + 15.06 s): both
+  hands landed together at 8129.135, 0.13-0.14 s after their hasted expiry and
+  within 0.04 s of remaining x 1.4 (0.245 / 0.252 s left). Melee is slowed
+  back down at the fade (one sample, short remaining). The library leaves
+  melee alone there, so its bars ended 0.13 s early.
+
+Net: melee is dynamic both ways (cast and fade); ranged is not - only the
+Auto Shot cast part reacts at the cast, and the fade leaves the shot in
+flight alone. The shipped ranged split and ranged fade rule are wrong; the
+melee fade is missing.
+
 Previous redo list (2026-12-15, about 10 minutes, a dummy, no Black Sludge, `/chatlog` on): step 2
 (3 Aimed Shots with a swing due mid-cast, both targets in front), step 4
 (Disengage rank 14273), step 7c (`/stopattack`, then Wing Clip), step 3a (2
