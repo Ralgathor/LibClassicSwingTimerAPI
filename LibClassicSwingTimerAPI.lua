@@ -226,6 +226,7 @@ function Unit:ResetTransientState()
 	self.isAttacking = false
 	self.preventSwingReset = false
 	self.auraPreventSwingReset = false
+	self.dynamicHasteActive = nil
 
 	self.skipNextAttackSpeedUpdate = nil
 	self.skipNextAttackSpeedUpdateCount = 0
@@ -724,12 +725,16 @@ function lib:UNIT_ATTACK_SPEED(_, unitGUID)
 	-- the in-flight shot back down when the aura fades (landed 0.05 s from
 	-- remaining x 1.4). UNIT_ATTACK_SPEED fires at the cast and at the fade
 	-- (~15.4 s later) with secret speeds, so the event itself is the signal;
-	-- the 14 s guard skips the one at the cast. Ranged only: the melee hands
-	-- at the fade are not captured yet and re-anchor on their next swing.
+	-- the 14 s guard skips the one at the cast, and past 20 s the aura is long
+	-- gone (an early removal fires before 14 s), so a later speed event only
+	-- clears the state instead of slowing an unrelated shot. Ranged only: the
+	-- melee hands at the fade are not captured yet and re-anchor on their
+	-- next swing.
 	local ranged_factor = isForever and unit.dynamicHasteActive and dynamic_ranged_haste_spells[unit.dynamicHasteActive]
-	if ranged_factor and unit.dynamicHasteStart and now - unit.dynamicHasteStart > 14 then
+	local hasteAge = ranged_factor and unit.dynamicHasteStart and now - unit.dynamicHasteStart
+	if hasteAge and hasteAge > 14 then
 		unit.dynamicHasteActive = nil
-		if unit.rangedSpeed > 0 and unit.rangedExpirationTime and unit.rangedExpirationTime > now then
+		if hasteAge < 20 and unit.rangedSpeed > 0 and unit.rangedExpirationTime and unit.rangedExpirationTime > now then
 			unit.rangedSpeed = unit.rangedSpeed * ranged_factor
 			unit:Reschedule("ranged", now + (unit.rangedExpirationTime - now) * ranged_factor, "haste")
 		end
@@ -1018,6 +1023,7 @@ function lib:PLAYER_DEAD()
 	unit.isAttacking = false
 	unit.preventSwingReset = false
 	unit.auraPreventSwingReset = false
+	unit.dynamicHasteActive = nil
 	if unit.feignDeathTimer then
 		unit.feignDeathTimer:Cancel()
 	end
