@@ -1454,6 +1454,14 @@ B9 re-test of the merged code (2026-12-16, 13:52 session, `/stl b9`, build
   back down at the fade (one sample, short remaining). The library leaves
   melee alone there, so its bars ended 0.13 s early.
 
+- `rf` re-run on the fixed code (14:36 session): Rapid Fire at 9265.892 with
+  1.044 s left; the library moved the expiry to 9266.793 (-0.143), the shot
+  landed at 9266.829 (+0.04 s, the usual lag). The fade event (cast +
+  15.10 s) arrived in the same frame as a shot fired at 9280.995, after the
+  true end (9280.892), whose payload said 1.770; the library re-timed it to
+  9283.473 and it landed at 9283.497 (+0.02 s) - the second sample of a shot
+  after the end running at full speed under a hasted payload.
+
 Net: melee is dynamic both ways (cast and fade); ranged is not - only the
 Auto Shot cast part reacts at the cast, and the fade leaves the shot in
 flight alone. The shipped ranged split and ranged fade rule are wrong; the
