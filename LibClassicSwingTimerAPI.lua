@@ -20,6 +20,8 @@ local C_Timer = C_Timer
 local GetTime, CombatLogGetCurrentEventInfo, GetInventoryItemID = GetTime, CombatLogGetCurrentEventInfo, GetInventoryItemID
 local UnitAttackSpeed, UnitAura, UnitGUID, UnitRangedDamage, GetPlayerInfoByGUID = UnitAttackSpeed, UnitAura, UnitGUID, UnitRangedDamage, GetPlayerInfoByGUID
 
+local UnitIsFeignDeath = UnitIsFeignDeath
+
 local issecretvalue = issecretvalue -- present on 12.x clients and WoW: Forever; nil on classic clients
 
 -- Secret values cannot be compared or used in arithmetic by tainted code; when a
@@ -41,21 +43,6 @@ local function ReadAttackSpeeds(unitId)
 		return nil, nil
 	end
 	return mainSpeed, offSpeed
-end
-
--- The GetSpellCooldown global was removed from 11.x+ clients (retail and WoW: Forever).
--- Fall back to C_Spell.GetSpellCooldown (table return) where the old global no longer exists.
-local GetSpellCooldownCompat
-if GetSpellCooldown then
-	GetSpellCooldownCompat = GetSpellCooldown
-elseif C_Spell and C_Spell.GetSpellCooldown then
-	GetSpellCooldownCompat = function(spell)
-		local info = C_Spell.GetSpellCooldown(spell)
-		if not info then
-			return nil, nil, nil
-		end
-		return info.startTime, info.duration, info.isEnabled and 1 or 0
-	end
 end
 
 -- WoW: Forever shares the mainline client (WOW_PROJECT_ID == 1) but runs Classic rules.
@@ -913,39 +900,32 @@ function lib:UNIT_SPELLCAST_SUCCEEDED(_, unitType, _, spell)
 		unit.casting = false
 	end
 	if spell == 5384 then -- 5384=Feign Death
-		-- Feign Death restarts the ranged swing as well as melee (forever-hunter
-		-- wiki, Ability Mechanics and Shot Mechanics). reset_swing_spells above
-		-- only restarts the melee hands, so the ranged bar kept running
-		-- until the hunter stood up.
-		if isClassicOrBCCOrWrathOrCata then
-			unit:SwingStart("ranged", now, "reset")
-		end
+		-- The swings restart when the hunter stands up, not at the cast (in game,
+		-- WoW: Forever, 2026-12-17). Watch the Feign Death state itself: the
+		-- spell cooldown read at the first tick can be the global cooldown or a
+		-- secret start time, which likely made the reset land on the cast.
 		if unit.feignDeathTimer then
 			unit.feignDeathTimer:Cancel()
 		end
-		local ticks = 0
-		unit.feignDeathTimer = C_Timer.NewTicker(0.1, function() -- Start watching FD CD
-			local start, _, enabled = GetSpellCooldownCompat and GetSpellCooldownCompat(spell)
-			if enabled == 1 then -- Reset ranged swing when FD CD start
-				start = ResolveSecret(start, GetTime()) -- cooldown startTime is secret in restricted content
-				if not start or start <= 0 then -- no cooldown reported: anchor on the observation
-					start = GetTime()
-				end
-				unit:SwingStart("mainhand", start, "reset")
-				unit:SwingStart("offhand", start, "reset")
+		local ticks, feigned = 0, false
+		unit.feignDeathTimer = C_Timer.NewTicker(0.1, function() -- Start watching for the stand-up
+			ticks = ticks + 1
+			if UnitIsFeignDeath(unit.id) then
+				feigned = true
+			elseif feigned then -- Stood up: restart the swings now
+				local standUp = GetTime()
+				unit:SwingStart("mainhand", standUp, "reset")
+				unit:SwingStart("offhand", standUp, "reset")
 				if isClassicOrBCCOrWrathOrCata then
-					unit:SwingStart("ranged", start, "reset")
+					unit:SwingStart("ranged", standUp, "reset")
 				end
-				if unit.feignDeathTimer then
-					unit.feignDeathTimer:Cancel()
-				end
-			else
-				ticks = ticks + 1
-				-- The cooldown starts when the hunter stands up, and Feign Death
-				-- lasts up to 360 s: give up only after that if it is never seen.
-				if ticks >= 3610 then
-					unit.feignDeathTimer:Cancel()
-				end
+				unit.feignDeathTimer:Cancel()
+				return
+			end
+			-- Give up if Feign Death never shows (resisted, or a unit the client
+			-- does not report it for) within 1 s, or after its 360 s maximum.
+			if (not feigned and ticks >= 10) or ticks >= 3610 then
+				unit.feignDeathTimer:Cancel()
 			end
 		end)
 	end

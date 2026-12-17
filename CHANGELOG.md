@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+* Hunters: Feign Death restarts the swings when the hunter stands up again, not at the cast. 2.3.2 restarted the ranged swing at the cast, and the stand-up watcher could fire on its first check, a tenth of a second after the cast, most likely because the spell cooldown it read there was the global cooldown or a hidden (secret) start time (not confirmed). Seen in game on WoW: Forever (2026-12-17). The library now watches the Feign Death state (`UnitIsFeignDeath`) and restarts the melee and ranged swings when it ends; it stops watching if Feign Death never shows within 1 s (resisted). The melee restart at the cast itself is unchanged. Not yet tested in game.
+
 ## [2.3.2] - 2026-12-16
 
 Hunter Feign Death fixes, for every flavor with hunters (from the forever-hunter wiki review).
