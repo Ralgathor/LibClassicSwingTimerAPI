@@ -923,6 +923,299 @@ local function QueueSample()
 	end
 end
 
+-- Speed-change signals (docs/M1_SESSION_SCRIPT.md B10): five readable leads
+-- for the direction or size of a mid-combat attack-speed change, read from
+-- the live 1.60.1 API docs and never run in game before this rig.
+--   1. COMBAT_TEXT_UPDATE aura types (SPELL_AURA_START / _END / _HARMFUL):
+--      paired with a UNIT_ATTACK_SPEED fire they would give the direction.
+--      CTAURA lines, PAIR lines when both land within PAIR_WINDOW.
+--   2. The factor learned at the next anchor: the SPEEDCHG factor= field.
+--   3. Cast time of a haste-scaled spell (C_Spell.GetSpellInfo castTime has
+--      no secret tag): CASTTIME lines when a spellbook cast time moves.
+--   4. ADDON_RESTRICTION_STATE_CHANGED: is the speed still plain during the
+--      documented "Activating" dispatch? RESTRICT lines.
+--   5. The weapon tooltip speed in combat: TOOLTIP lines.
+-- Plus SECRECY lines (per-spell whitelist and Auto Shot cooldown secrecy).
+-- /stl hs runs the guided plan; /stl hsreport prints and logs the verdicts.
+local GetCombatTextInfo = C_CombatText and C_CombatText.GetCurrentEventInfo
+local GetTooltipInventory = C_TooltipInfo and C_TooltipInfo.GetInventoryItem
+local Secrets = C_Secrets
+local PAIR_WINDOW = 0.25
+local ATK_DEDUPE = 0.05 -- UNIT_ATTACK_SPEED double-fires per change
+local CT_AURA_TYPES = { "SPELL_AURA_START", "SPELL_AURA_END", "SPELL_AURA_START_HARMFUL", "SPELL_AURA_END_HARMFUL" }
+local CT_AURA = {}
+for i = 1, #CT_AURA_TYPES do
+	CT_AURA[CT_AURA_TYPES[i]] = true
+end
+-- Slice and Dice r1/r2, warrior Flurry r1-5, shaman Flurry r1-5 (classic
+-- IDs; Forever renumbered some auras, so the names are probed as well),
+-- Rapid Fire.
+local SECRECY_SPELLS = { 5171, 6774, 12966, 12967, 12968, 12969, 12970, 16257, 16277, 16278, 16279, 16280, 3045,
+	"Slice and Dice", "Flurry", "Rapid Fire" }
+local AUTO_SHOT = 75
+local hs
+local castIDs, castBase
+
+local function HsReset()
+	hs = { atk = 0, pairs = {}, ctSeen = {}, ctSecret = 0, ctAura = 0, castChecks = 0, castChanged = 0, castChangedCombat = 0, castSecret = 0,
+		restrict = {}, tooltip = {} }
+	castIDs, castBase = nil, {}
+end
+HsReset()
+
+local function InCombat()
+	return UnitAffectingCombat and UnitAffectingCombat("player") and true or false
+end
+
+local lastAtkFire, atkPaired, lastCtAura, lastCtAuraTime
+
+local function Pair(ctype, dt, order)
+	hs.pairs[ctype] = (hs.pairs[ctype] or 0) + 1
+	log("PAIR", ctype, order, format("dt=%.3f", dt))
+end
+
+-- Lead 1. Called for every combat text event: the first sighting of each
+-- type string is logged once (the catalog of what this client sends), the
+-- four aura types every time, with the secret-wrapped payload for the record.
+local function CombatTextEvent(ctype)
+	if isSecret(ctype) then
+		hs.ctSecret = hs.ctSecret + 1
+		if hs.ctSecret == 1 then
+			log("CTTYPE", "secret type string")
+		end
+		return
+	end
+	if not hs.ctSeen[ctype] then
+		log("CTTYPE", "first", ctype, InCombat() and "in-combat" or "out-of-combat")
+	end
+	hs.ctSeen[ctype] = (hs.ctSeen[ctype] or 0) + 1
+	if not CT_AURA[ctype] then
+		return
+	end
+	hs.ctAura = hs.ctAura + 1
+	local info = "info=n/a"
+	if GetCombatTextInfo then
+		local ok, a, b, c = pcall(GetCombatTextInfo)
+		info = ok and ("info=" .. str(a) .. "," .. str(b) .. "," .. str(c)) or ("info=ERROR " .. str(a))
+	end
+	log("CTAURA", ctype, info, InCombat() and "in-combat" or "out-of-combat")
+	local now = GetTime()
+	if lastAtkFire and not atkPaired and now - lastAtkFire <= PAIR_WINDOW then
+		atkPaired = true
+		Pair(ctype, now - lastAtkFire, "atk-first")
+	else
+		lastCtAura, lastCtAuraTime = ctype, now
+	end
+end
+
+-- Lead 3. Every spell in the player's spellbook (classic or 12.x API).
+local function SpellbookIDs()
+	local ids = {}
+	local SB = C_SpellBook
+	if SB and SB.GetNumSpellBookSkillLines and SB.GetSpellBookSkillLineInfo and SB.GetSpellBookItemInfo
+		and Enum and Enum.SpellBookSpellBank and Enum.SpellBookItemType then
+		pcall(function()
+			for line = 1, SB.GetNumSpellBookSkillLines() do
+				local info = SB.GetSpellBookSkillLineInfo(line)
+				if info then
+					for i = info.itemIndexOffset + 1, info.itemIndexOffset + info.numSpellBookItems do
+						local item = SB.GetSpellBookItemInfo(i, Enum.SpellBookSpellBank.Player)
+						if item and plain(item.spellID) and item.itemType == Enum.SpellBookItemType.Spell then
+							ids[#ids + 1] = item.spellID
+						end
+					end
+				end
+			end
+		end)
+	end
+	if #ids == 0 and GetNumSpellTabs and GetSpellTabInfo and GetSpellBookItemInfo then
+		pcall(function()
+			for tab = 1, GetNumSpellTabs() do
+				local _, _, offset, count = GetSpellTabInfo(tab)
+				for i = offset + 1, offset + count do
+					local kind, id = GetSpellBookItemInfo(i, BOOKTYPE_SPELL or "spell")
+					if kind == "SPELL" and id then
+						ids[#ids + 1] = id
+					end
+				end
+			end
+		end)
+	end
+	return ids
+end
+
+local function CastTimeOf(id)
+	if GetSpellInfoTable then
+		local ok, info = pcall(GetSpellInfoTable, id)
+		if ok and type(info) == "table" then
+			return info.castTime, info.name
+		end
+	elseif GetSpellInfo then
+		local ok, name, _, _, castTime = pcall(GetSpellInfo, id)
+		if ok then
+			return castTime, name
+		end
+	end
+end
+
+-- Compares every spellbook cast time with its last plain read: a change
+-- logs the spell, old -> new (ms) and the old/new factor. A secret read is
+-- counted, never compared. reason "baseline" rebuilds the spell list.
+local function CastTimeCheck(reason)
+	if reason == "baseline" or not castIDs then
+		castIDs = SpellbookIDs()
+	end
+	local scanned, changed, secret = 0, 0, 0
+	for i = 1, #castIDs do
+		local id = castIDs[i]
+		local ct, name = CastTimeOf(id)
+		if isSecret(ct) then
+			secret = secret + 1
+		elseif type(ct) == "number" and ct > 0 then
+			scanned = scanned + 1
+			local old = castBase[id]
+			if old and old ~= ct then
+				changed = changed + 1
+				if InCombat() then
+					hs.castChangedCombat = hs.castChangedCombat + 1
+				end
+				log("CASTTIME", reason, id, str(name), old .. "->" .. ct, format("factor=%.3f", old / ct),
+					InCombat() and "in-combat" or "out-of-combat")
+			end
+			castBase[id] = ct
+		end
+	end
+	hs.castChecks = hs.castChecks + 1
+	hs.castChanged = hs.castChanged + changed
+	hs.castSecret = hs.castSecret + secret
+	log("CASTCHK", reason, "spells=" .. scanned, "changed=" .. changed, "secret=" .. secret,
+		InCombat() and "in-combat" or "out-of-combat")
+end
+
+-- Lead 5. The Speed line of each weapon slot's tooltip data.
+local function TooltipProbe(reason)
+	if not GetTooltipInventory then
+		log("TOOLTIP", reason, "no C_TooltipInfo.GetInventoryItem")
+		return
+	end
+	local combat = InCombat()
+	for _, slot in ipairs({ 16, 17, 18 }) do
+		local ok, found = pcall(function()
+			local data = GetTooltipInventory("player", slot)
+			if isSecret(data) then
+				return "<secret data>"
+			end
+			if type(data) ~= "table" or type(data.lines) ~= "table" then
+				return nil
+			end
+			for _, l in ipairs(data.lines) do
+				for _, text in ipairs({ l.rightText, l.leftText }) do
+					if isSecret(text) then
+						return "<secret>"
+					end
+					if type(text) == "string" and SPEED and text:find(SPEED, 1, true) then
+						return text
+					end
+				end
+			end
+			return "no speed line"
+		end)
+		if ok and found == nil then
+			-- empty slot: nothing to record
+		elseif not ok then
+			log("TOOLTIP", reason, "slot=" .. slot, "ERROR", str(found))
+			hs.tooltip[#hs.tooltip + 1] = { combat = combat, result = "error" }
+		else
+			log("TOOLTIP", reason, "slot=" .. slot, "speed=" .. found, combat and "in-combat" or "out-of-combat")
+			hs.tooltip[#hs.tooltip + 1] = { combat = combat, result = found:find("secret", 1, true) and "secret" or "plain" }
+		end
+	end
+end
+
+-- Per-spell whitelist and restriction state (probe 2 of the 2026-12-16
+-- report) plus the Auto Shot cooldown secrecy (lead 6).
+local function SecrecyProbe(reason)
+	if not Secrets then
+		log("SECRECY", reason, "no C_Secrets")
+		return
+	end
+	local function call(fn, ...)
+		if not Secrets[fn] then
+			return "n/a"
+		end
+		local ok, v = pcall(Secrets[fn], ...)
+		return ok and str(v) or "ERROR"
+	end
+	log("SECRECY", reason, "restrict=" .. call("HasSecretRestrictions"), "stats=" .. call("ShouldUnitStatsBeSecret"),
+		"auras=" .. call("ShouldAurasBeSecret"), "cds=" .. call("ShouldCooldownsBeSecret"),
+		InCombat() and "in-combat" or "out-of-combat")
+	local parts = {}
+	for i = 1, #SECRECY_SPELLS do
+		local spell = SECRECY_SPELLS[i]
+		parts[i] = tostring(spell):gsub(" ", "_") .. "=" .. call("GetSpellAuraSecrecy", spell)
+	end
+	log("SECRECY", reason, "aura(0=never,1=always,2=ctx)", table.concat(parts, " "))
+	log("SECRECY", reason, "autoshot-cd", "level=" .. call("GetSpellCooldownSecrecy", AUTO_SHOT),
+		"now=" .. call("ShouldSpellCooldownBeSecret", AUTO_SHOT))
+	CooldownProbe(AUTO_SHOT, reason)
+end
+
+local function HsStepProbes(reason)
+	SecrecyProbe(reason)
+	CastTimeCheck(reason == "hs-base" and "baseline" or reason)
+	TooltipProbe(reason)
+	SpeedProbe(reason)
+end
+
+-- The verdict summary: one VERDICT line per lead, also printed to chat.
+local function HsReport()
+	local out = {}
+	local function say(text)
+		out[#out + 1] = text
+		log("VERDICT", text)
+	end
+	local paired = 0
+	local byType = {}
+	for i = 1, #CT_AURA_TYPES do
+		local t = CT_AURA_TYPES[i]
+		paired = paired + (hs.pairs[t] or 0)
+		byType[i] = t:gsub("SPELL_AURA_", "") .. "=" .. (hs.pairs[t] or 0) .. "/" .. (hs.ctSeen[t] or 0)
+	end
+	say(format("1 combat text: %d speed fires, %d paired with an aura edge, %d unpaired; pairs/seen by type %s; secret type strings %d",
+		hs.atk, paired, hs.atk - paired, table.concat(byType, " "), hs.ctSecret))
+	if hs.ctAura == 0 then
+		say("1 verdict: no aura combat text seen - lead closed unless the step was skipped")
+	elseif paired == 0 then
+		say("1 verdict: aura combat text seen but never next to a speed fire - check timings in the log")
+	else
+		say("1 verdict: aura edges arrive with speed fires - direction signal seen, read the PAIR lines")
+	end
+	say(format("3 cast time: %d checks, %d changes (%d in combat), %d secret reads", hs.castChecks, hs.castChanged,
+		hs.castChangedCombat, hs.castSecret))
+	if hs.castChangedCombat > 0 then
+		say("3 verdict: a cast time moved in combat - read the CASTTIME lines for the spell and factor")
+	elseif hs.castChanged > 0 then
+		say("3 verdict: cast times moved out of combat only - not proof for combat")
+	elseif hs.castSecret > 0 then
+		say("3 verdict: cast times read secret - lead closed")
+	else
+		say("3 verdict: no cast time moved - closed for the haste sources tested")
+	end
+	local r = hs.restrict
+	say("4 restriction (combat type 0): activating=" .. (r["0-1"] or "not seen") .. " active=" .. (r["0-2"] or "not seen")
+		.. " inactive=" .. (r["0-0"] or "not seen"))
+	local tipCombat
+	for i = 1, #hs.tooltip do
+		if hs.tooltip[i].combat then
+			tipCombat = hs.tooltip[i].result
+		end
+	end
+	say("5 tooltip speed in combat: " .. (tipCombat or "not read in combat"))
+	for i = 1, #out do
+		print("|cff88ccff[STL]|r " .. out[i])
+	end
+end
+
 local function DumpState(reason)
 	if not lib then
 		return
@@ -1026,6 +1319,7 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
 	-- The library seeds on the same event; read its state once the frame settles.
 	C_Timer.After(0.5, function()
 		DumpState(kind)
+		CastTimeCheck("baseline")
 	end)
 end
 
@@ -1044,6 +1338,7 @@ function handlers.PLAYER_REGEN_DISABLED()
 	AuraCount("combat-enter")
 	PowerProbe("combat-enter")
 	FormProbe("combat-enter")
+	CastTimeCheck("combat-enter")
 end
 
 function handlers.PLAYER_REGEN_ENABLED()
@@ -1053,6 +1348,7 @@ function handlers.PLAYER_REGEN_ENABLED()
 	AuraCount("combat-leave")
 	PowerProbe("combat-leave")
 	FormProbe("combat-leave")
+	CastTimeCheck("combat-leave")
 end
 
 function handlers.PLAYER_DEAD()
@@ -1070,6 +1366,13 @@ end
 
 function handlers.PLAYER_EQUIPMENT_CHANGED(slot)
 	log("EQUIP", "slot=" .. tostring(slot))
+	if slot == 16 or slot == 17 or slot == 18 then
+		-- Lead 5: is the new weapon's tooltip speed readable in combat?
+		C_Timer.After(0.2, function()
+			TooltipProbe("equip")
+			SpeedProbe("equip")
+		end)
+	end
 end
 
 function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellID)
@@ -1201,6 +1504,48 @@ function handlers.UNIT_ATTACK_SPEED(unit)
 	else
 		log("ATKSPEED", "no UnitAttackSpeed on this client")
 	end
+	-- B10 leads 1 and 3, once per change (the duplicate fire is skipped).
+	local now = GetTime()
+	if lastAtkFire and now - lastAtkFire < ATK_DEDUPE then
+		return
+	end
+	hs.atk = hs.atk + 1
+	lastAtkFire, atkPaired = now, false
+	if lastCtAuraTime and now - lastCtAuraTime <= PAIR_WINDOW then
+		atkPaired = true
+		Pair(lastCtAura, now - lastCtAuraTime, "ct-first")
+		lastCtAuraTime = nil
+	end
+	CastTimeCheck("atkspeed")
+	C_Timer.After(0.1, function()
+		CastTimeCheck("atkspeed+0.1")
+	end)
+end
+
+-- B10 lead 1: every combat text event goes through the catalog; the aura
+-- types are logged and paired with the speed fires.
+function handlers.COMBAT_TEXT_UPDATE(combatTextType)
+	CombatTextEvent(combatTextType)
+end
+
+-- B10 lead 4: the speed read at each restriction transition. State 1
+-- (Activating) is documented as "won't be enforced until event dispatch
+-- has completed" - a plain read there is the documented last plain speed.
+function handlers.ADDON_RESTRICTION_STATE_CHANGED(restrictionType, state)
+	local mh, _, rgd
+	if UnitAttackSpeed then
+		mh, _, rgd = UnitAttackSpeed("player")
+	end
+	local stats = "n/a"
+	if Secrets and Secrets.ShouldUnitStatsBeSecret then
+		local ok, v = pcall(Secrets.ShouldUnitStatsBeSecret)
+		stats = ok and str(v) or "ERROR"
+	end
+	log("RESTRICT", "type=" .. str(restrictionType), "state=" .. str(state), "mh=" .. num(mh), "rgd=" .. num(rgd),
+		"statsSecret=" .. stats)
+	if plain(restrictionType) and plain(state) then
+		hs.restrict[tostring(restrictionType) .. "-" .. tostring(state)] = mh == nil and "nil" or (isSecret(mh) and "secret" or "plain")
+	end
 end
 
 if isForever then
@@ -1217,7 +1562,8 @@ if isForever then
 			local previous = lastDuration[swingType]
 			lastDuration[swingType] = swingDuration
 			if previous and math.abs(previous - swingDuration) > 0.01 then
-				log("SPEEDCHG", SWING_TYPES[swingType] or str(swingType), num(previous) .. "->" .. num(swingDuration))
+				log("SPEEDCHG", SWING_TYPES[swingType] or str(swingType), num(previous) .. "->" .. num(swingDuration),
+					format("factor=%.3f", previous / swingDuration))
 				Scan()
 			end
 		end
@@ -1304,6 +1650,20 @@ local PLANS = {
 		{ "rfl", "Rapid Fire just before a shot: Auto Shot from range, cast Rapid Fire alone in the last half second before the bar fills. Keep shooting until it fades, then 3 more shots." },
 		{ "rfm", "Rapid Fire in melee: Auto Shot off, melee target A with auto-attack on, cast Rapid Fire alone mid-swing. Keep meleeing until it fades (15 s), then 3 more swings." },
 	},
+	-- B10: speed-change signals (docs/M1_SESSION_SCRIPT.md B10). Any class;
+	-- skip a step your class cannot do with /stl next. Every step logs the
+	-- secrecy, cast-time, tooltip and speed probes; the end prints the verdicts.
+	hs = {
+		{ "base", "Out of combat, no haste buff up, weapons equipped. This step reads the baseline. Then /stl next." },
+		{ "pull", "Pull a mob, fight 10 s, kill it and wait until you leave combat. Then /stl next." },
+		{ "haste", "In combat, gain a haste effect and let it end while still fighting. Rogue: Slice and Dice and let it expire. Warrior or shaman: fight until Flurry procs and fades. Hunter: Rapid Fire, then Deadly Aspects. Do it 3 times, then /stl next." },
+		{ "cast", "Hunter only (others /stl next): in combat with Rapid Fire up, cast Aimed Shot once. After Rapid Fire fades, cast Aimed Shot again. Then /stl next." },
+		{ "slow", "Optional: fight a mob that slows your attack speed until the slow lands and wears off. Then /stl next." },
+		{ "swap", "In combat, swap your main hand (or ranged) to a weapon with another speed, fight 5 s, swap back. Then /stl next to finish and print the verdicts." },
+		start = HsReset,
+		probe = HsStepProbes,
+		finish = HsReport,
+	},
 }
 local plan, planName, planStep
 
@@ -1311,19 +1671,25 @@ local function ShowStep(verb)
 	local step = plan[planStep]
 	log("NOTE", planName .. "-" .. step[1], verb)
 	Scan()
+	if plan.probe then
+		plan.probe(planName .. "-" .. step[1])
+	end
 	print(format("|cff88ccff[STL]|r %s step %d/%d (%s): %s", planName, planStep, #plan, step[1], step[2]))
 end
 
 local function Plan(cmd, rest)
 	if cmd == "next" or cmd == "back" or cmd == "again" then
 		if not plan then
-			print("|cff88ccff[STL]|r no test plan running - start one with /stl b8 or /stl b9")
+			print("|cff88ccff[STL]|r no test plan running - start one with /stl b8, /stl b9 or /stl hs")
 			return
 		end
 		if cmd == "next" then
 			if planStep >= #plan then
 				log("NOTE", planName .. "-end")
 				Scan()
+				if plan.finish then
+					plan.finish()
+				end
 				print("|cff88ccff[STL]|r " .. planName .. " done. /reload to write the log file.")
 				plan = nil
 				return
@@ -1337,6 +1703,9 @@ local function Plan(cmd, rest)
 	end
 	plan, planName = PLANS[cmd], cmd
 	planStep = 1
+	if plan.start then
+		plan.start()
+	end
 	for i = 1, #plan do
 		if plan[i][1] == rest then
 			planStep = i
@@ -1401,6 +1770,17 @@ SlashCmdList.SWINGTESTLOG = function(msg)
 	elseif cmd == "api" then
 		ApiProbe("manual")
 		print("|cff88ccff[STL]|r API presence logged")
+	elseif cmd == "hsreport" then
+		HsReport()
+	elseif cmd == "secrecy" then
+		SecrecyProbe("manual")
+		print("|cff88ccff[STL]|r secrecy logged")
+	elseif cmd == "casttime" then
+		CastTimeCheck(rest == "base" and "baseline" or "manual")
+		print("|cff88ccff[STL]|r cast times checked (/stl casttime base resets the baseline)")
+	elseif cmd == "tooltip" then
+		TooltipProbe("manual")
+		print("|cff88ccff[STL]|r weapon tooltip speeds logged")
 	elseif cmd == "cp" then
 		ComboPoints()
 	elseif cmd == "queue" then
@@ -1421,6 +1801,8 @@ SlashCmdList.SWINGTESTLOG = function(msg)
 		print("|cff88ccff[STL]|r " .. (session and #session.entries or 0) .. " entries this session. Commands:")
 		print("  /stl b8 [step] - guided B8 test (then /stl next | again | back)")
 		print("  /stl b9 [step] - guided re-test of the merged hunter code (B9)")
+		print("  /stl hs [step] - guided speed-change signal test (B10), /stl hsreport - verdicts")
+		print("  /stl secrecy   /stl casttime [base]   /stl tooltip - B10 probes on demand")
 		print("  /stl note <text> - mark a test step   /stl state - dump swing state")
 		print("  /stl aura - probe watched auras by name   /stl scan - index-scan auras")
 		print("  /stl watch <name> - set the watched aura   /stl queue - queued-spell dump")

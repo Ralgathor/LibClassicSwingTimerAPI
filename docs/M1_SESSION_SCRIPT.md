@@ -634,6 +634,64 @@ leaves the shot in flight alone at the fade (except one fired after the
 buff's true end), and slows melee back down. That code needs one more `rf`
 and `rfm` pass (`/stl b9 rf`).
 
+### B10. Speed-change signals (live 1.60.1, 2026-12-17)
+
+Five readable leads for the direction or size of a mid-combat attack-speed
+change, read from the live API docs (build 71427) and never run in game.
+Background: `docs/SPEED_CHANGE_SIGNALS.md` (2026-12-17). Rig: SwingTestLog, `/stl hs` runs the guided plan (`/stl next`,
+`/stl again`, `/stl back`); every step logs the SECRECY, CASTCHK, TOOLTIP
+and SPEED probes, and the last `/stl next` prints and logs the VERDICT
+lines. `/reload` at the end writes the file. Any class; skip a step your
+class cannot do with `/stl next`. Best coverage: a rogue (Slice and Dice) and
+a hunter (Rapid Fire, Aimed Shot), one `/stl hs` run each.
+
+Steps (`/stl hs`):
+
+1. `base` - out of combat, no haste buff, weapons on. Reads the baseline
+   cast times, tooltips and secrecy.
+2. `pull` - fight a mob 10 s, kill it, leave combat.
+3. `haste` - gain and lose a haste effect while fighting, 3 times (SnD
+   expiry, Flurry proc and fade, Rapid Fire then Deadly Aspects).
+4. `cast` - hunter: Aimed Shot with Rapid Fire up, then after it fades.
+5. `slow` - optional: a mob that slows your attack speed.
+6. `swap` - weapon swap in combat, fight 5 s, swap back.
+
+What each lead's lines mean:
+
+- Lead 1, combat text direction. `CTTYPE first <type>` lists every type
+  string the client sends (once each). `CTAURA SPELL_AURA_START|END[_HARMFUL]`
+  lines are the aura edges; `PAIR <type> ct-first|atk-first dt=` is logged
+  when one lands within 0.25 s of an ATKSPEED fire.
+  - Pass: in combat, a gain pairs with `SPELL_AURA_START` and a fade with
+    `SPELL_AURA_END` on every haste change in step 3, dt near 0.
+  - Fail: no CTAURA lines in combat, or edges that never pair.
+  - Record: how many unrelated aura edges pair by chance (VERDICT 1 counts),
+    and whether a refresh (SnD recast while up) logs a START.
+- Lead 2, factor at the anchor. `SPEEDCHG <hand> a->b factor=` gives the
+  old/new ratio at the first swing after a change. Check it against the
+  known factors (SnD 1.2, Rapid Fire 1.4) to confirm the learned-factor idea.
+- Lead 3, cast time readout. `CASTTIME <reason> <id> <name> old->new factor=
+  in-combat` is logged when a spellbook cast time moves; `CASTCHK` counts the
+  checks and any secret reads.
+  - Pass: an in-combat CASTTIME line at an ATKSPEED fire whose factor
+    matches the haste (Aimed Shot 1.4 under Rapid Fire).
+  - Fail: CASTCHK `secret=` above 0 in combat, or no change while a haste
+    buff is up.
+- Lead 4, restriction event. `RESTRICT type=0 state=1` is the documented
+  "Activating" dispatch. Pass: `mh=` plain there, secret at `state=2`.
+- Lead 5, weapon tooltip. `TOOLTIP <reason> slot= speed= in-combat` after
+  the step 6 swap. Pass: a plain `Speed x.xx` in combat.
+- Secrecy. `SECRECY ... aura(...)` gives `C_Secrets.GetSpellAuraSecrecy`
+  for SnD, Flurry (warrior and shaman ranks, plus by name) and Rapid Fire:
+  0 means whitelisted. `autoshot-cd level=` 0 or `now=false` in combat means
+  the Auto Shot cooldown is readable (and the CD line beside it shows dur=).
+
+On Classic Era the same plan runs as a control: CLEU `AURA` lines give the
+ground truth next to the CTAURA lines.
+
+Verdicts: the VERDICT lines, copied into `HASTE_APPLICATION_FINDINGS.md`
+section 7.1 with the build number. Not yet run in game.
+
 ## Part C - addon beta checklist (SPEC section 7, items not yet covered in effect testing)
 
 1. Hunter: ranged bar per Auto Shot; strafe mid-shot reschedules once
