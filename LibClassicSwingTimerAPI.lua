@@ -373,21 +373,39 @@ end
 -- duration. A slot that reads empty mid-swap keeps its old pair; the next
 -- anchor corrects anything this misses. Out of combat SwingStart's plain
 -- read overrides the result.
+-- Unarmed main-hand speed: an empty main hand swings at 2.00 (B10 swap test,
+-- 2026-12-18, build 71542: every main-hand swing with the slot empty was
+-- 2.000 on an unhasted hunter).
+local UNARMED_SPEED = 2
+
+function Unit:GetMainBaseSpeed()
+	if not GetInventoryItemID("player", INVSLOT_MAINHAND) then
+		return UNARMED_SPEED
+	end
+	return self:GetWeaponBaseSpeed(INVSLOT_MAINHAND)
+end
+
 function Unit:CarryHasteToWeapons()
+	-- Druid forms swing at the form's speed, whatever the weapon.
+	if self.class == "DRUID" and GetShapeshiftFormID and GetShapeshiftFormID() then
+		return
+	end
 	local ratio
 	if self.mainBaseSpeed and self.mainSpeed > 0 then
 		ratio = self.mainSpeed / self.mainBaseSpeed
 	elseif self.offBaseSpeed and self.offSpeed > 0 then
 		ratio = self.offSpeed / self.offBaseSpeed
 	end
-	local mainBase = self:GetWeaponBaseSpeed(INVSLOT_MAINHAND)
+	local mainBase = self:GetMainBaseSpeed()
 	local offBase = self:GetWeaponBaseSpeed(INVSLOT_OFFHAND)
 	if mainBase then
 		if ratio then
 			self.mainSpeed = mainBase * ratio
 		end
-		self.mainBaseSpeed = mainBase
 	end
+	-- An unreadable base leaves no pair: keeping the old weapon's base next
+	-- to the new weapon's speed would corrupt the next ratio.
+	self.mainBaseSpeed = mainBase
 	if offBase then
 		if ratio then
 			self.offSpeed = offBase * ratio
@@ -464,7 +482,7 @@ function lib:PLAYER_ENTERING_WORLD()
 	self.player.offSpeed = offSpeed or 0
 	self.player.rangedSpeed = GetRangedSpeed("player", self.player.rangedSpeed) or 0
 	if isForever then
-		self.player.mainBaseSpeed = self.player:GetWeaponBaseSpeed(INVSLOT_MAINHAND)
+		self.player.mainBaseSpeed = self.player:GetMainBaseSpeed()
 		self.player.offBaseSpeed = self.player:GetWeaponBaseSpeed(INVSLOT_OFFHAND)
 	end
 
@@ -722,12 +740,16 @@ function lib:PLAYER_SWING(_, swingDuration, swingType)
 
 	-- Cache the event-provided speed first so the UnitAttackSpeed reads inside
 	-- SwingStart fall back to it when they return secret values.
+	-- The weapon base is re-read with each anchor (cached by item ID), so the
+	-- speed and base pair used for a weapon swap always describe one weapon.
 	if hand == "mainhand" then
 		unit.firstMainSwing = true
 		unit.mainSpeed = swingDuration
+		unit.mainBaseSpeed = unit:GetMainBaseSpeed()
 	elseif hand == "offhand" then
 		unit.firstOffSwing = true
 		unit.offSpeed = swingDuration
+		unit.offBaseSpeed = unit:GetWeaponBaseSpeed(INVSLOT_OFFHAND)
 	else
 		unit.rangedSpeed = swingDuration
 	end
