@@ -1,6 +1,6 @@
 -- Get the name of a) this addon loaded seperately, or b) the addon that loaded this as an embedded library
 local loadedAddonName = ... 
-local MAJOR, MINOR = "LibClassicSwingTimerAPI", 41
+local MAJOR, MINOR = "LibClassicSwingTimerAPI", 42
 local lib = LibStub:NewLibrary(MAJOR, MINOR)
 if not lib then
 	return
@@ -336,12 +336,25 @@ function Unit:GetWeaponBaseSpeed(slot)
 		return self.cache[weapon_id] or nil
 	end
 
+	-- Item data not loaded yet (common at login): read again later, never
+	-- cache a miss for it.
+	if C_Item and C_Item.IsItemDataCachedByID and not C_Item.IsItemDataCachedByID(weapon_id) then
+		if C_Item.RequestLoadItemDataByID then
+			C_Item.RequestLoadItemDataByID(weapon_id)
+		end
+		return nil
+	end
+
 	local font_string_base = tooltip_name .. "TextRight"
-	local speed_pattern = SPEED .. " (%d%.%d%d)"
+	-- Decimal point or comma (deDE, frFR and others write "2,60").
+	local speed_pattern = SPEED .. " (%d+[%.,]%d%d)"
 	local speed = false
 
 	tooltip:ClearLines()
 	tooltip:SetItemByID(weapon_id)
+	if tooltip:NumLines() == 0 then
+		return nil
+	end
 	for i = 1, tooltip:NumLines() do
 		local fontString = _G[font_string_base .. i]
 		local text = fontString:GetText()
@@ -351,7 +364,7 @@ function Unit:GetWeaponBaseSpeed(slot)
 		if text then
 			local match = text:match(speed_pattern)
 			if match then
-				speed = tonumber(match) -- the capture is a string; cache a number
+				speed = tonumber((match:gsub(",", "."))) -- the capture is a string; cache a number
 				break
 			end
 		end
@@ -681,6 +694,11 @@ end
 	shot in flight alone (B9), and the next payload has the new speed.
 	The cast time is rebased without applying at every ranged PLAYER_SWING (the
 	payload is the truth at the anchor) and for 1 s after an equipment change.
+	Cast time also moves with cast-speed debuffs (Curse of Tongues, Mind-numbing
+	Poison) that leave ranged speed alone, so a drop is applied only within 1 s
+	of a ranged haste sign: UNIT_ATTACK_SPEED (Rapid Fire) or a helpful aura
+	start (Deadly Aspects). A drop that the current swing's payload already
+	shows (the change seen at the last anchor) is not applied again.
 	A Rapid Fire cast already applied from its spell ID leaves a credit that
 	absorbs the matching drop; with a secret spell ID the probe applies it. ]]
 function Unit:FindCastProbe()
@@ -721,9 +739,15 @@ function Unit:ReadCastProbe(rebase)
 		factor = factor / self.rangedHasteCredit
 	end
 	self.rangedHasteCredit = nil
-	if factor > 1.01 then
-		lib:ApplyRangedWindowHaste(self, factor)
+	if factor <= 1.01 or not (self.rangedHasteSign and now - self.rangedHasteSign < 1) then
+		return
 	end
+	local anchorFactor = self.castProbeAnchorFactor
+	if anchorFactor and self.lastRangedSwing and now - self.lastRangedSwing < 1
+		and math.abs(factor / anchorFactor - 1) < 0.02 then
+		return -- already in this swing's payload
+	end
+	lib:ApplyRangedWindowHaste(self, factor)
 end
 
 function Unit:ScheduleCastProbe()
@@ -860,6 +884,9 @@ function lib:PLAYER_SWING(_, swingDuration, swingType)
 		unit.offSpeed = swingDuration
 		unit.offBaseSpeed = unit:GetWeaponBaseSpeed(INVSLOT_OFFHAND)
 	else
+		-- Speed change this anchor shows against the expected speed, for the
+		-- cast-time probe (Unit:ReadCastProbe).
+		unit.castProbeAnchorFactor = unit.rangedSpeed > 0 and unit.rangedSpeed / swingDuration or 1
 		unit.rangedSpeed = swingDuration
 	end
 	local now = GetTime()
@@ -898,6 +925,9 @@ function lib:COMBAT_TEXT_UPDATE(_, combatTextType)
 	if issecretvalue and issecretvalue(combatTextType) then
 		return
 	end
+	if combatTextType == "SPELL_AURA_START" then
+		self.player.rangedHasteSign = GetTime()
+	end
 	if combatTextType == "SPELL_AURA_START" or combatTextType == "SPELL_AURA_END"
 		or combatTextType == "SPELL_AURA_START_HARMFUL" or combatTextType == "SPELL_AURA_END_HARMFUL" then
 		self.player:ScheduleCastProbe()
@@ -915,6 +945,7 @@ function lib:UNIT_ATTACK_SPEED(_, unitGUID)
 	end
 	local now = GetTime()
 	if isForever then
+		unit.rangedHasteSign = now
 		unit:ScheduleCastProbe()
 	end
 	-- WoW: Forever Rapid Fire fade (B9, 2026-12-16). UNIT_ATTACK_SPEED fires
