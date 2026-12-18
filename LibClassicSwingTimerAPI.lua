@@ -95,6 +95,10 @@ local Unit = {
 	offSpeed = 0,
 	rangedSpeed = 0,
 	rangedBaseSpeed = 1,
+	-- WoW: Forever only: tooltip speeds of the equipped melee weapons, paired
+	-- with mainSpeed/offSpeed to carry haste across an in-combat swap.
+	mainBaseSpeed = nil,
+	offBaseSpeed = nil,
 	autoShotCastTime = 0.52,
 
 	lastMainSwing = nil,
@@ -319,25 +323,30 @@ function Unit:SwingEnd(hand)
 	end
 end
 
-function Unit:GetRangedBaseSpeed()
-	-- Default speed
-	local speed = 1
-	local weapon_id = GetInventoryItemID("player", INVSLOT_RANGED)
-
-	if self.cache[weapon_id] then
-		return self.cache[weapon_id]
-	elseif not weapon_id then
-		return speed
+-- The base weapon speed from the item tooltip ("Speed 2.60"), cached by item
+-- ID; false is cached for an item with no speed line. nil for an empty slot,
+-- no speed line, or a secret tooltip text (not cached, so a later read retries).
+function Unit:GetWeaponBaseSpeed(slot)
+	local weapon_id = GetInventoryItemID("player", slot)
+	if not weapon_id then
+		return nil
+	end
+	if self.cache[weapon_id] ~= nil then
+		return self.cache[weapon_id] or nil
 	end
 
 	local font_string_base = tooltip_name .. "TextRight"
 	local speed_pattern = SPEED .. " (%d%.%d%d)"
+	local speed = false
 
 	tooltip:ClearLines()
 	tooltip:SetItemByID(weapon_id)
 	for i = 1, tooltip:NumLines() do
 		local fontString = _G[font_string_base .. i]
 		local text = fontString:GetText()
+		if issecretvalue and issecretvalue(text) then
+			return nil
+		end
 		if text then
 			local match = text:match(speed_pattern)
 			if match then
@@ -348,7 +357,61 @@ function Unit:GetRangedBaseSpeed()
 	end
 
 	self.cache[weapon_id] = speed
-	return speed
+	return speed or nil
+end
+
+function Unit:GetRangedBaseSpeed()
+	return self:GetWeaponBaseSpeed(INVSLOT_RANGED) or 1 -- default speed
+end
+
+-- WoW: Forever: UnitAttackSpeed is secret in combat, so a weapon swap there
+-- would leave the old weapon's speed on the bar until the next PLAYER_SWING.
+-- Haste scales both hands alike, so the new speed is the new weapon's tooltip
+-- speed times the cached hasted/base ratio. Verified on the live client
+-- (B10, build 71542, 2026-12-18): a 2.40 -> 2.20 main-hand swap in combat
+-- with 2.087 cached gives 2.20 x 2.087 / 2.40 = 1.913, the next swing's
+-- duration. A slot that reads empty mid-swap keeps its old pair; the next
+-- anchor corrects anything this misses. Out of combat SwingStart's plain
+-- read overrides the result.
+-- Unarmed main-hand speed: an empty main hand swings at 2.00 (B10 swap test,
+-- 2026-12-18, build 71542: every main-hand swing with the slot empty was
+-- 2.000 on an unhasted hunter).
+local UNARMED_SPEED = 2
+
+function Unit:GetMainBaseSpeed()
+	if not GetInventoryItemID("player", INVSLOT_MAINHAND) then
+		return UNARMED_SPEED
+	end
+	return self:GetWeaponBaseSpeed(INVSLOT_MAINHAND)
+end
+
+function Unit:CarryHasteToWeapons()
+	-- Druid forms swing at the form's speed, whatever the weapon.
+	if self.class == "DRUID" and GetShapeshiftFormID and GetShapeshiftFormID() then
+		return
+	end
+	local ratio
+	if self.mainBaseSpeed and self.mainSpeed > 0 then
+		ratio = self.mainSpeed / self.mainBaseSpeed
+	elseif self.offBaseSpeed and self.offSpeed > 0 then
+		ratio = self.offSpeed / self.offBaseSpeed
+	end
+	local mainBase = self:GetMainBaseSpeed()
+	local offBase = self:GetWeaponBaseSpeed(INVSLOT_OFFHAND)
+	if mainBase then
+		if ratio then
+			self.mainSpeed = mainBase * ratio
+		end
+	end
+	-- An unreadable base leaves no pair: keeping the old weapon's base next
+	-- to the new weapon's speed would corrupt the next ratio.
+	self.mainBaseSpeed = mainBase
+	if offBase then
+		if ratio then
+			self.offSpeed = offBase * ratio
+		end
+		self.offBaseSpeed = offBase
+	end
 end
 
 lib.callbacks = lib.callbacks or LibStub("CallbackHandler-1.0"):New(lib)
@@ -418,6 +481,10 @@ function lib:PLAYER_ENTERING_WORLD()
 	self.player.mainSpeed = mainSpeed or 3 -- some dummy non-zero value to prevent infinities
 	self.player.offSpeed = offSpeed or 0
 	self.player.rangedSpeed = GetRangedSpeed("player", self.player.rangedSpeed) or 0
+	if isForever then
+		self.player.mainBaseSpeed = self.player:GetMainBaseSpeed()
+		self.player.offBaseSpeed = self.player:GetWeaponBaseSpeed(INVSLOT_OFFHAND)
+	end
 
 	self.player.lastMainSwing = now
 	-- Parked, like the PLAYER_TARGET_CHANGED seed: no swing can be in flight at
@@ -673,12 +740,16 @@ function lib:PLAYER_SWING(_, swingDuration, swingType)
 
 	-- Cache the event-provided speed first so the UnitAttackSpeed reads inside
 	-- SwingStart fall back to it when they return secret values.
+	-- The weapon base is re-read with each anchor (cached by item ID), so the
+	-- speed and base pair used for a weapon swap always describe one weapon.
 	if hand == "mainhand" then
 		unit.firstMainSwing = true
 		unit.mainSpeed = swingDuration
+		unit.mainBaseSpeed = unit:GetMainBaseSpeed()
 	elseif hand == "offhand" then
 		unit.firstOffSwing = true
 		unit.offSpeed = swingDuration
+		unit.offBaseSpeed = unit:GetWeaponBaseSpeed(INVSLOT_OFFHAND)
 	else
 		unit.rangedSpeed = swingDuration
 	end
@@ -999,6 +1070,9 @@ end
 function lib:PLAYER_EQUIPMENT_CHANGED(_, equipmentSlot)
 	if equipmentSlot == 16 or equipmentSlot == 17 or equipmentSlot == 18 then
 		local now = GetTime()
+		if isForever and equipmentSlot ~= 18 then
+			self.player:CarryHasteToWeapons()
+		end
 		self.player:SwingStart("mainhand", now, "reset")
 		self.player:SwingStart("offhand", now, "reset")
 		if isClassicOrBCCOrWrathOrCata then
