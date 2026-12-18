@@ -277,3 +277,16 @@ The script, step notes and verdicts live in that repo's
 - 19:41-20:02 follow-up: mana resource-short read plain; Sprint, Evasion
   and Stealth off the GCD; cooldown start ~0.2 s ahead of SUCCEEDED; the
   energy GCD measured at 1.0 s in combat from `isActive` flips.
+
+### `SwingTestLog-forever-2026-12-18.lua`
+
+Verbatim session from `SwingTestLogDB` (live client 1.60.1.71542, library
+MINOR 41, hunter), the first B10 `/stl hs` run (M1_SESSION_SCRIPT B10).
+Only the 09:27 session is kept (1197 lines); the full SavedVariables held
+19 older sessions. Results: `../SPEED_CHANGE_SIGNALS.md`, "In-game results".
+
+### `SwingTestLog-forever-2026-12-18-ctaura.lua`
+
+Verbatim 14:28 session from `SwingTestLogDB` (same client, library and
+hunter), the B10 follow-up with cast times re-read at each aura edge and
+0.1 s later (351 lines). Results: `../SPEED_CHANGE_SIGNALS.md`, "Follow-up".
