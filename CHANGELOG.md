@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+* WoW: Forever hunters with Aimed Shot or Sniper Shot: in-combat ranged haste is now read from the shot's cast time (`C_Spell.GetSpellInfo().castTime`), which stays plain in combat while the attack speed reads are secret. It moves by exactly the haste factor (x1.400 Rapid Fire, x1.301 Deadly Aspects; B10, 2026-12-18), about 0.1 s after the change, so the library re-reads it 0.1, 0.25 and 0.5 s after each ranged swing, speed event (`UNIT_ATTACK_SPEED`) or aura edge (`COMBAT_TEXT_UPDATE`). A speed-up shortens the shot in flight by the same Auto Shot window rule as Rapid Fire (`UNIT_SWING_TIMER_UPDATE` ranged, reason `"haste"`). This covers the Deadly Aspects proc, which fires no speed event: over 9 procs the shot in flight landed about 0.1 s early, and the bar now follows. It also covers Rapid Fire when its spell ID is secret; when the ID is readable the existing Rapid Fire rescale runs once, not twice. A slow-down only updates the cached value: the shot in flight keeps its time, as at the Rapid Fire fade. Not yet tested in game.
+
 ### Fixed
 
 * Hunters: Feign Death restarts the swings when the hunter stands up again, not at the cast. 2.3.2 restarted the ranged swing at the cast, and the stand-up watcher could fire on its first check, a tenth of a second after the cast, most likely because the spell cooldown it read there was the global cooldown or a hidden (secret) start time (not confirmed). Seen in game on WoW: Forever (2026-12-17). The library now watches the Feign Death state (`UnitIsFeignDeath`) and restarts the melee and ranged swings when it ends; it stops watching if Feign Death never shows within 1 s (resisted). The melee restart at the cast itself is unchanged. Not yet tested in game.
