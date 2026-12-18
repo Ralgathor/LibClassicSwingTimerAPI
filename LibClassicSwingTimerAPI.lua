@@ -218,6 +218,7 @@ function Unit:ResetTransientState()
 	self.preventSwingReset = false
 	self.auraPreventSwingReset = false
 	self.dynamicHasteActive = nil
+	self.rangedHasteCredit = nil
 
 	self.skipNextAttackSpeedUpdate = nil
 	self.skipNextAttackSpeedUpdateCount = 0
@@ -482,6 +483,7 @@ function lib:PLAYER_ENTERING_WORLD()
 	self.player.offSpeed = offSpeed or 0
 	self.player.rangedSpeed = GetRangedSpeed("player", self.player.rangedSpeed) or 0
 	if isForever then
+		self.player:FindCastProbe()
 		self.player.mainBaseSpeed = self.player:GetMainBaseSpeed()
 		self.player.offBaseSpeed = self.player:GetWeaponBaseSpeed(INVSLOT_OFFHAND)
 	end
@@ -564,6 +566,29 @@ local FOREVER_AUTO_SHOT_WINDOW = 0.5
 -- Rapid Fire lasts 15 s; its fade UNIT_ATTACK_SPEED arrives 0.06-0.4 s later.
 local FOREVER_RAPID_FIRE_DURATION = 15
 
+-- WoW: Forever ranged haste probe (B10, 2026-12-18, build 71542, hunter).
+-- UnitAttackSpeed and UnitRangedDamage are secret in combat, but the cast time
+-- of a hunter's cast-time shot (C_Spell.GetSpellInfo().castTime) stays plain
+-- and moves by exactly the ranged haste factor: x1.400 for Rapid Fire, x1.301
+-- for the Deadly Aspects proc, which fires no UNIT_ATTACK_SPEED. It updates
+-- 0.1 s or more after the change, never in the same frame, so it is re-read
+-- after each trigger. Only the ratio between two reads is used: the absolute
+-- value also carries talents. Highest rank first.
+local FOREVER_CAST_PROBE_SPELLS = {
+	20904, 20903, 20902, 20901, 20900, 19434, -- Aimed Shot
+	1310786, 1310785, 1310687, -- Sniper Shot (Forever-only talent)
+}
+local FOREVER_CAST_PROBE_DELAYS = { 0.1, 0.25, 0.5 }
+
+local function ReadCastTime(spellID)
+	local info = C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(spellID)
+	local castTime = info and info.castTime
+	if castTime == nil or (issecretvalue and issecretvalue(castTime)) or castTime <= 0 then
+		return nil
+	end
+	return castTime
+end
+
 function lib:ApplyParryHaste(unit)
 	if not unit then
 		return
@@ -627,13 +652,97 @@ function lib:ApplyDynamicHaste(unit, factor, rangedFactor)
 		unit.offSpeed = unit.offSpeed / factor
 		unit:Reschedule("offhand", now + (unit.offExpirationTime - now) / factor, "haste")
 	end
-	if rangedFactor and unit.rangedSpeed > 0 and unit.rangedExpirationTime and unit.rangedExpirationTime > now
+	if rangedFactor then
+		self:ApplyRangedWindowHaste(unit, rangedFactor)
+	end
+end
+
+-- Ranged half of the rescale above: only the Auto Shot cast of the shot in
+-- flight (its last FOREVER_AUTO_SHOT_WINDOW) is sped up, if not started yet.
+function lib:ApplyRangedWindowHaste(unit, factor)
+	local now = GetTime()
+	if unit.rangedSpeed > 0 and unit.rangedExpirationTime and unit.rangedExpirationTime > now
 		and unit.lastRangedSwing and now - unit.lastRangedSwing > 0.05 then
-		unit.rangedSpeed = unit.rangedSpeed / rangedFactor
+		unit.rangedSpeed = unit.rangedSpeed / factor
 		if unit.rangedExpirationTime - now > FOREVER_AUTO_SHOT_WINDOW then
-			local saved = FOREVER_AUTO_SHOT_WINDOW - FOREVER_AUTO_SHOT_WINDOW / rangedFactor
+			local saved = FOREVER_AUTO_SHOT_WINDOW - FOREVER_AUTO_SHOT_WINDOW / factor
 			unit:Reschedule("ranged", unit.rangedExpirationTime - saved, "haste")
 		end
+	end
+end
+
+--[[	WoW: Forever ranged haste from the cast-time probe (FOREVER_CAST_PROBE_SPELLS).
+	Measured 2026-12-18 over 9 Deadly Aspects procs: the proc lands with an
+	Auto Shot whose PLAYER_SWING payload still has the old speed, yet that shot
+	landed 0.095 s early on average (0.084 s before its payload vs 0.011 s after
+	it for 101 plain shots), close to the Rapid Fire window rule (0.115 s at
+	x1.3). A drop in cast time is therefore applied with ApplyRangedWindowHaste.
+	A rise (fade or slow) only updates the cache: Rapid Fire's fade left the
+	shot in flight alone (B9), and the next payload has the new speed.
+	The cast time is rebased without applying at every ranged PLAYER_SWING (the
+	payload is the truth at the anchor) and for 1 s after an equipment change.
+	A Rapid Fire cast already applied from its spell ID leaves a credit that
+	absorbs the matching drop; with a secret spell ID the probe applies it. ]]
+function Unit:FindCastProbe()
+	self.castProbeSpell = nil
+	self.castProbeTime = nil
+	if self.class ~= "HUNTER" or not (C_SpellBook and C_SpellBook.IsSpellKnown) then
+		return
+	end
+	for _, spellID in ipairs(FOREVER_CAST_PROBE_SPELLS) do
+		local known = C_SpellBook.IsSpellKnown(spellID)
+		if known and not (issecretvalue and issecretvalue(known)) then
+			self.castProbeSpell = spellID
+			self.castProbeTime = ReadCastTime(spellID)
+			return
+		end
+	end
+end
+
+function Unit:ReadCastProbe(rebase)
+	if not self.castProbeSpell then
+		return
+	end
+	local castTime = ReadCastTime(self.castProbeSpell)
+	if not castTime then
+		return
+	end
+	local old = self.castProbeTime
+	self.castProbeTime = castTime
+	local now = GetTime()
+	if rebase or not old or castTime >= old or now < (self.castProbeRebaseUntil or 0) then
+		if old and castTime < old then
+			self.rangedHasteCredit = nil -- the drop was absorbed here
+		end
+		return
+	end
+	local factor = old / castTime
+	if self.rangedHasteCredit and now - self.rangedHasteCreditTime < 1 then
+		factor = factor / self.rangedHasteCredit
+	end
+	self.rangedHasteCredit = nil
+	if factor > 1.01 then
+		lib:ApplyRangedWindowHaste(self, factor)
+	end
+end
+
+function Unit:ScheduleCastProbe()
+	if not self.castProbeSpell then
+		return
+	end
+	local now = GetTime()
+	if self.castProbeScheduled == now then
+		return -- one sequence per frame
+	end
+	self.castProbeScheduled = now
+	local generation = (self.castProbeGeneration or 0) + 1
+	self.castProbeGeneration = generation
+	for _, delay in ipairs(FOREVER_CAST_PROBE_DELAYS) do
+		C_Timer.After(delay, function()
+			if self.castProbeGeneration == generation then
+				self:ReadCastProbe()
+			end
+		end)
 	end
 end
 
@@ -755,6 +864,10 @@ function lib:PLAYER_SWING(_, swingDuration, swingType)
 	end
 	local now = GetTime()
 	unit:SwingStart(hand, now, "swing")
+	if hand == "ranged" then
+		unit:ReadCastProbe(true)
+		unit:ScheduleCastProbe()
+	end
 	-- A hunter's melee swing restarts the ranged swing on WoW: Forever; a
 	-- ranged attack does not restart melee (forever-hunter wiki, Shot
 	-- Mechanics, Melee Weaving and Known Forever Bugs, 2026-10-31).
@@ -779,12 +892,31 @@ function lib:UNIT_COMBAT(_, unitTarget, action)
 	self:ApplyParryHaste(self.player)
 end
 
+-- WoW: Forever aura edges (registered on Forever only): the type string is
+-- plain in combat, the spell is not. A trigger for the cast-time probe.
+function lib:COMBAT_TEXT_UPDATE(_, combatTextType)
+	if issecretvalue and issecretvalue(combatTextType) then
+		return
+	end
+	if combatTextType == "SPELL_AURA_START" or combatTextType == "SPELL_AURA_END"
+		or combatTextType == "SPELL_AURA_START_HARMFUL" or combatTextType == "SPELL_AURA_END_HARMFUL" then
+		self.player:ScheduleCastProbe()
+	end
+end
+
+function lib:SPELLS_CHANGED()
+	self.player:FindCastProbe()
+end
+
 function lib:UNIT_ATTACK_SPEED(_, unitGUID)
 	local unit = lib:getUnit(unitGUID)
 	if not unit then
 		return
 	end
 	local now = GetTime()
+	if isForever then
+		unit:ScheduleCastProbe()
+	end
 	-- WoW: Forever Rapid Fire fade (B9, 2026-12-16). UNIT_ATTACK_SPEED fires
 	-- at the cast and 0.06-0.4 s after the aura's true end (cast + 15 s) with
 	-- secret speeds, so the event itself is the signal; the 14 s guard skips
@@ -958,6 +1090,10 @@ function lib:UNIT_SPELLCAST_SUCCEEDED(_, unitType, _, spell)
 			unit.dynamicHasteActive = spell
 			unit.dynamicHasteStart = now
 			self:ApplyDynamicHaste(unit, dynamic_haste_spells[spell], dynamic_ranged_haste_spells[spell])
+			if dynamic_ranged_haste_spells[spell] then
+				unit.rangedHasteCredit = dynamic_ranged_haste_spells[spell]
+				unit.rangedHasteCreditTime = now
+			end
 		end
 	end
 
@@ -1068,6 +1204,9 @@ function lib:UNIT_SPELLCAST_CHANNEL_STOP(_, unitType, _, spell)
 end
 
 function lib:PLAYER_EQUIPMENT_CHANGED(_, equipmentSlot)
+	if isForever then
+		self.player.castProbeRebaseUntil = GetTime() + 1
+	end
 	if equipmentSlot == 16 or equipmentSlot == 17 or equipmentSlot == 18 then
 		local now = GetTime()
 		if isForever and equipmentSlot ~= 18 then
@@ -1180,6 +1319,8 @@ end
 if isForever then
 	register("PLAYER_SWING")
 	register("UNIT_COMBAT")
+	register("COMBAT_TEXT_UPDATE")
+	register("SPELLS_CHANGED")
 else
 	register("COMBAT_LOG_EVENT_UNFILTERED")
 end
