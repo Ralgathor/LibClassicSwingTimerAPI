@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+* WoW: Forever: swapping a melee weapon in combat now restarts the swing at the new weapon's speed. Before, the library kept the old weapon's speed until the next swing, because the game hides the attack speed in combat. It now multiplies the new weapon's tooltip speed by the haste ratio it had cached (the old speed divided by the old weapon's tooltip speed). The in-game B10 capture (build 71542, 2026-12-18) showed this formula gives the exact next swing (a 2.40 to 2.20 swap with 2.087 cached gives 1.913). The library change itself is not yet tested in game.
 * Hunters: Feign Death restarts the swings when the hunter stands up again, not at the cast. 2.3.2 restarted the ranged swing at the cast, and the stand-up watcher could fire on its first check, a tenth of a second after the cast, most likely because the spell cooldown it read there was the global cooldown or a hidden (secret) start time (not confirmed). Seen in game on WoW: Forever (2026-12-17). The library now watches the Feign Death state (`UnitIsFeignDeath`) and restarts the melee and ranged swings when it ends; it stops watching if Feign Death never shows within 1 s (resisted). The melee restart at the cast itself is unchanged. Not yet tested in game.
 
 ## [2.3.2] - 2026-12-16
