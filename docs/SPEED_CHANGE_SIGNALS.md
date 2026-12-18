@@ -35,15 +35,47 @@ Caveats:
   hunter's book had 7 spells with a cast time and none moved with melee
   haste: melee size is still unread.
 - Whether `castTime` already moves at the Deadly Aspects aura edge itself was
-  not checked (cast times were only re-read on speed fires). SwingTestLog now
-  re-reads them on every helpful aura edge (`CASTCHK ctaura`).
+  not checked in this run. The follow-up run below answers it.
+
+### Follow-up: cast time at the Deadly Aspects aura edge (14:28 session)
+
+Same hunter and build, SwingTestLog re-reading every cast time at each
+aura edge (`ctaura`) and 0.1 s later (`ctaura+0.1`). Evidence:
+`docs/evidence/SwingTestLog-forever-2026-12-18-ctaura.lua` (351 lines).
+One pull, 4 Deadly Aspects edges plus one Aspect of the Hawk edge:
+
+| Edge (GetTime) | Same frame | +0.1 s | Ground truth (next SWING ranged) |
+|---|---|---|---|
+| 486.595 START (Aspect of the Hawk) | no change | no change | 2.155, no haste: correct |
+| 489.213 START (proc, with the Auto Shot) | no change | 1739 -> 1337, x1.301 | 1.658 at 491.286, SPEEDCHG x1.300 |
+| 501.265 END (fade) | no change | 1337 -> 1739, x0.769 | 2.155 at 501.382 |
+| 503.585 START (proc) | no change | **no change** | 1.658 at 505.614, so the proc was real |
+| 515.593 END (fade) | 1739 -> 1337, x1.301 (the late proc read) | 1337 -> 1739, x0.769 | 2.155 at 515.710 |
+
+Conclusions:
+
+- `castTime` is plain in combat at the Deadly Aspects edges too, and gives
+  the exact factor (1.301 / 0.769) before the next shot starts.
+- It is **never updated in the same frame as the aura edge**. It was updated
+  by +0.1 s at 3 of the 4 Deadly Aspects edges. At the proc at 503.585 it
+  was still stale at +0.106 s; the change was only seen at the next read,
+  at the fade 12 s later. The update lag is therefore about 0.1 s, but
+  sometimes longer.
+- The Deadly Aspects proc lands with an Auto Shot, and the swing that starts
+  then still uses the old speed. Neither in-flight swing that a fade
+  happened in (501.265, 515.593) was stretched: both ended 1.666 s after
+  their start, so the fades are only seen at the next swing.
+- A reader must not trust a single read near the edge. Re-read a few times
+  after the edge (for example 0.1, 0.25 and 0.5 s), and once more at the
+  next `PLAYER_SWING`, keeping the last value that changed.
 
 What this means for the library:
 
 - Hunters with Aimed Shot: the ranged haste factor can be read exactly in
   combat, including procs, from the ratio of Aimed Shot's `castTime` to its
   last value. Triggers: `UNIT_ATTACK_SPEED` (Rapid Fire) and helpful aura
-  edges (Deadly Aspects), pending the `ctaura` check.
+  edges (Deadly Aspects). Read the cast time after a delay, never in the
+  frame of the edge (see the follow-up above).
 - Weapon swaps in combat (lead 5): the new hasted speed is the tooltip base
   speed times the cached hasted/base ratio. Implementable now.
 - Melee haste: direction from the aura edge, size from the next anchor

@@ -698,7 +698,13 @@ Fire pairs with the aura edges; Deadly Aspects fires no UNIT_ATTACK_SPEED
 but does raise aura edges; Aimed Shot's cast time tracks ranged haste in
 combat (x1.400, x1.301); the weapon tooltip reads plain in combat. Details
 and caveats: `docs/SPEED_CHANGE_SIGNALS.md`. Still open: a rogue or warrior
-run (melee), and the `CASTCHK ctaura` lines at a Deadly Aspects proc.
+run (melee).
+
+Result (2026-12-18, 14:28 session, `CASTCHK ctaura`): Aimed Shot's cast
+time carries Deadly Aspects in combat (x1.301 at the proc, x0.769 at the
+fade) but only after the aura edge: never in the same frame, by +0.1 s at
+3 of 4 edges, and later than that at one proc. Details:
+`docs/SPEED_CHANGE_SIGNALS.md`, "Follow-up".
 
 ## Part C - addon beta checklist (SPEC section 7, items not yet covered in effect testing)
 
