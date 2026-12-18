@@ -690,7 +690,15 @@ On Classic Era the same plan runs as a control: CLEU `AURA` lines give the
 ground truth next to the CTAURA lines.
 
 Verdicts: the VERDICT lines, copied into `HASTE_APPLICATION_FINDINGS.md`
-section 7.1 with the build number. Not yet run in game.
+section 7.1 with the build number.
+
+Result (2026-12-18, build 71542, hunter, 09:27 session): leads 1, 2, 3
+(ranged) and 5 pass, lead 4 adds nothing, and no aura is whitelisted. Rapid
+Fire pairs with the aura edges; Deadly Aspects fires no UNIT_ATTACK_SPEED
+but does raise aura edges; Aimed Shot's cast time tracks ranged haste in
+combat (x1.400, x1.301); the weapon tooltip reads plain in combat. Details
+and caveats: `docs/SPEED_CHANGE_SIGNALS.md`. Still open: a rogue or warrior
+run (melee), and the `CASTCHK ctaura` lines at a Deadly Aspects proc.
 
 ## Part C - addon beta checklist (SPEC section 7, items not yet covered in effect testing)
 

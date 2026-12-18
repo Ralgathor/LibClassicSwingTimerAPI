@@ -1,6 +1,6 @@
 # Other ways to detect melee and ranged attack speed changes on Forever
 
-Date: 2026-12-17. Status: not yet run in game. Basis: Blizzard's API docs and UI source for live build 1.60.1.71427
+Date: 2026-12-17. Status: first in-game run 2026-12-18 (results below). Basis: Blizzard's API docs and UI source for live build 1.60.1.71427
 ([Gethe/wow-ui-source @28a0b34](https://github.com/Gethe/wow-ui-source/tree/28a0b3411eda620d36866662e04400b8d27cdd2f)),
 the project's own findings (`FOREVER_API_FINDINGS.md`, `HASTE_APPLICATION_FINDINGS.md`,
 `TRANSITION_PARITY_PLAN.md`), and the retail 12.1.0 API notes. Nothing here has been run in game.
@@ -8,6 +8,47 @@ Every option is doc-level evidence plus a probe to confirm it.
 
 The 1.60.2 PTR still has no exported docs (the `forever_ptr` mirror branch is at 71091), so there is
 nothing new to read there yet.
+
+## In-game results (2026-12-18, live build 1.60.1.71542, hunter)
+
+One `/stl hs` run on a dual-wield hunter (Riztak, library MINOR 41).
+Evidence: `docs/evidence/SwingTestLog-forever-2026-12-18.lua` (session
+09:27, 1197 lines).
+
+| Lead | Result | Evidence |
+|---|---|---|
+| 1. Combat text direction | **Works for Rapid Fire. Edges are not tied to a source.** All 4 Rapid Fire speed changes (2 casts, 2 fades) arrived in the same frame as `SPELL_AURA_START` / `SPELL_AURA_END` (dt 0.000). The other 6 speed fires were weapon swaps (EQUIP in the same frame) with no aura edge, which is correct. Unrelated aura edges are common: Aspect of the Hawk, 5 Deadly Aspects procs, 3 debuff pairs. | PAIR lines at 1841.5, 1856.5, 2165.8, 2180.9 |
+| Deadly Aspects | **Fires no `UNIT_ATTACK_SPEED`**, in gain or fade. It does raise `SPELL_AURA_START` at the proc's Auto Shot and `SPELL_AURA_END` at the fade. | CTAURA at 1826.4 / 1838.4, 2166.0 / 2178.0 with no ATKSPEED |
+| 2. Factor at the anchor | Confirmed: SPEEDCHG gives 1.300 (Deadly Aspects), 1.400 (Rapid Fire), the inverses at the fades, and 1.091 / 0.917 for a 2.40 / 2.20 main-hand swap. | SPEEDCHG lines |
+| 3. Cast time | **Works for ranged.** Aimed Shot's `castTime` was never secret (0 secret reads in 37 checks, in and out of combat). In combat it moved in the same frame as the Rapid Fire speed fire: 1739 to 1242 ms (x1.400) at the cast, back (x0.714) at the fade. It also carries Deadly Aspects: 1739 to 1337 (x1.301), and 955 with both buffs up. | CASTTIME lines, 20 in combat |
+| 4. Restriction event | State 1 (Activating) read plain at all 5 pulls and state 0 plain at every exit. **State 2 (Active) was never sent.** This is the same baseline as `PLAYER_REGEN_DISABLED`, with nothing extra. | RESTRICT lines |
+| 5. Weapon tooltip | **Plain in combat.** After an in-combat main-hand swap from 2.40 to 2.20, 2.20 x (2.087 / 2.40) = 1.913, which equals the next SWING mainhand duration. One read 0.2 s after a swap had no slot 16 line yet (weapon in transit). | TOOLTIP equip lines at 2229.1, 2240.3, 2248.4 |
+| Secrecy | All 16 probes ContextuallySecret (2), Slice and Dice, Flurry and Rapid Fire included: no whitelist. Auto Shot cooldown level 2. | SECRECY lines |
+
+Caveats:
+
+- The real Aimed Shot cast (`UnitCastingInfo`) is a constant 0.885 x
+  `castTime` (1.539 / 1739, 1.184 / 1337, 0.846 / 955), probably a talent
+  the field does not include. Only the ratio between two reads is usable,
+  never the absolute value.
+- Aimed Shot is a talent spell, so this only covers hunters who have it. The
+  hunter's book had 7 spells with a cast time and none moved with melee
+  haste: melee size is still unread.
+- Whether `castTime` already moves at the Deadly Aspects aura edge itself was
+  not checked (cast times were only re-read on speed fires). SwingTestLog now
+  re-reads them on every helpful aura edge (`CASTCHK ctaura`).
+
+What this means for the library:
+
+- Hunters with Aimed Shot: the ranged haste factor can be read exactly in
+  combat, including procs, from the ratio of Aimed Shot's `castTime` to its
+  last value. Triggers: `UNIT_ATTACK_SPEED` (Rapid Fire) and helpful aura
+  edges (Deadly Aspects), pending the `ctaura` check.
+- Weapon swaps in combat (lead 5): the new hasted speed is the tooltip base
+  speed times the cached hasted/base ratio. Implementable now.
+- Melee haste: direction from the aura edge, size from the next anchor
+  (lead 2). A rogue or warrior run is still needed to see if anything
+  scales with melee haste.
 
 ## Where the library stands
 

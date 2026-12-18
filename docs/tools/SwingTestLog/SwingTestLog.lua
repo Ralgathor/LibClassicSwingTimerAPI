@@ -955,6 +955,7 @@ local SECRECY_SPELLS = { 5171, 6774, 12966, 12967, 12968, 12969, 12970, 16257, 1
 local AUTO_SHOT = 75
 local hs
 local castIDs, castBase
+local CastTimeCheck -- defined below; CombatTextEvent calls it
 
 local function HsReset()
 	hs = { atk = 0, pairs = {}, ctSeen = {}, ctSecret = 0, ctAura = 0, castChecks = 0, castChanged = 0, castChangedCombat = 0, castSecret = 0,
@@ -1005,6 +1006,16 @@ local function CombatTextEvent(ctype)
 		Pair(ctype, now - lastAtkFire, "atk-first")
 	else
 		lastCtAura, lastCtAuraTime = ctype, now
+	end
+	-- Haste procs such as Deadly Aspects change the speed without a
+	-- UNIT_ATTACK_SPEED fire (2026-12-18 capture), but they do raise an aura
+	-- edge here: re-read the cast times at the edge and just after it, so
+	-- the log shows whether the cast time moves at the proc instant.
+	if ctype == "SPELL_AURA_START" or ctype == "SPELL_AURA_END" then
+		CastTimeCheck("ctaura")
+		C_Timer.After(0.1, function()
+			CastTimeCheck("ctaura+0.1")
+		end)
 	end
 end
 
@@ -1061,7 +1072,7 @@ end
 -- Compares every spellbook cast time with its last plain read: a change
 -- logs the spell, old -> new (ms) and the old/new factor. A secret read is
 -- counted, never compared. reason "baseline" rebuilds the spell list.
-local function CastTimeCheck(reason)
+function CastTimeCheck(reason)
 	if reason == "baseline" or not castIDs then
 		castIDs = SpellbookIDs()
 	end
