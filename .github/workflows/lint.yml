@@ -1,0 +1,23 @@
+name: Lint
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  wowlua-ls:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # The checksum was taken from our own download, not published by the project.
+      - name: wowlua-ls v1.0.0
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/wowlua_ls" https://github.com/TradeSkillMaster/wowlua-ls/releases/download/v1.0.0/wowlua_ls-x86_64-unknown-linux-gnu
+          echo "9264acab5246ee607e78c26caff0451fd4a02c4c7e93ceca10f1785229bea9d5  $RUNNER_TEMP/wowlua_ls" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/wowlua_ls"
+          "$RUNNER_TEMP/wowlua_ls" check .

@@ -68,9 +68,10 @@ The library fires both `UNIT_SWING_TIMER_*` events (with unitId, for player and 
 
 ## Building and testing
 
-There is no build step, test suite, or linter configured. Verification options:
+There is no build step or test suite. Verification options:
 
 - Syntax check: `luac -p LibClassicSwingTimerAPI.lua` (or `luajit -bl`), if a Lua 5.1 interpreter is available. Note the file uses WoW-only globals, so it cannot be executed outside the game.
+- Lint: `wowlua_ls check .` ([wowlua-ls](https://github.com/TradeSkillMaster/wowlua-ls) v1.0.0, config in `.wowluarc.json`). GitHub Actions runs it on every pull request and on pushes to `main`. A clean result is not in-game verification.
 - Real verification is manual: log into each applicable WoW flavor with `/console loglevel 2` and watch for Lua errors (`BugSack`/`!BugGrabber` help), and confirm the swing timer events fire with a test consumer.
 
 The game client cannot be launched from the shell; do not attempt to run servers or watchers.

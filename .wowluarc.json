@@ -1,0 +1,7 @@
+{
+  "ignore": ["docs/", "Libs/"],
+  "flavors": ["retail", "classic", "classic_era", "forever"],
+  "globals": {
+    "read": ["WeakAuras"]
+  }
+}

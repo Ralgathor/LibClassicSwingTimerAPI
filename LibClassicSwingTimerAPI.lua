@@ -48,8 +48,10 @@ end
 -- WoW: Forever shares the mainline client (WOW_PROJECT_ID == 1) but runs Classic rules.
 -- The project id cannot distinguish it; use the interface build range instead.
 local _, _, _, interface = GetBuildInfo()
+---@flavor-narrows forever
 local isForever = interface >= 16000 and interface < 20000
 
+---@flavor-narrows retail
 local isRetail = WOW_PROJECT_ID == WOW_PROJECT_MAINLINE and not isForever
 local isClassic = WOW_PROJECT_ID == WOW_PROJECT_CLASSIC
 local isBCC = WOW_PROJECT_ID == WOW_PROJECT_BURNING_CRUSADE_CLASSIC and LE_EXPANSION_LEVEL_CURRENT == LE_EXPANSION_BURNING_CRUSADE
@@ -87,7 +89,7 @@ local dynamic_haste_spells = {}
 local dynamic_ranged_haste_spells = {}
 
 local Unit = {
-	id = nil,
+	id = nil, ---@type string
 	GUID = nil,
 	class = nil,
 
