@@ -54,14 +54,10 @@ local isForever = interface >= 16000 and interface < 20000
 ---@flavor-narrows retail
 local isRetail = WOW_PROJECT_ID == WOW_PROJECT_MAINLINE and not isForever
 local isClassic = WOW_PROJECT_ID == WOW_PROJECT_CLASSIC
----@flavor-narrows classic
 local isBCC = WOW_PROJECT_ID == WOW_PROJECT_BURNING_CRUSADE_CLASSIC and LE_EXPANSION_LEVEL_CURRENT == LE_EXPANSION_BURNING_CRUSADE
----@flavor-narrows classic
 local isWrath = WOW_PROJECT_ID == WOW_PROJECT_WRATH_CLASSIC and LE_EXPANSION_LEVEL_CURRENT == LE_EXPANSION_WRATH_OF_THE_LICH_KING
----@flavor-narrows classic
 local isCata = WOW_PROJECT_ID == WOW_PROJECT_CATACLYSM_CLASSIC and LE_EXPANSION_LEVEL_CURRENT == LE_EXPANSION_CATACLYSM
 local isMists = WOW_PROJECT_ID == WOW_PROJECT_MISTS_CLASSIC
----@flavor-narrows classic, classic_era, forever
 local isClassicOrBCCOrWrathOrCata = isClassic or isBCC or isWrath or isCata or isForever
 
 -- Ranged speed source. On WoW: Forever the third UnitAttackSpeed return is the
